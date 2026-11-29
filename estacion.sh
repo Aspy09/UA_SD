@@ -12,8 +12,12 @@
 #                                     (opcion 5 del menu para salir, la estacion sigue funcionando)
 #   ./estacion.sh parar            -> apagar todas
 #
-# Por defecto usa la Central y el Kafka del docker compose local. Para usar otros (ej. Railway):
+# Por defecto usa la Central y el Kafka del docker compose local. Para usar otros (ej. Railway)
+# ponlos en el fichero .env (mira .env.ejemplo) o en la linea de comandos:
 #   CENTRAL=host:puerto KAFKA=host:puerto ./estacion.sh todas
+
+cd "$(dirname "$0")" || exit 1          # docker compose se ejecuta en la raiz del repo
+. ./cargar_env.sh                       # CENTRAL y KAFKA del .env, si hay
 
 # si solo se ha puesto una de las dos direcciones, seguro que falta la otra: no lanzo nada
 # (pasaba que los monitores iban a railway y los engines al kafka local y los riegos no llegaban)
@@ -22,7 +26,6 @@ if [ -z "$CENTRAL" ] && [ -n "$KAFKA" ]; then echo "Falta export CENTRAL=... (ha
 CENTRAL="${CENTRAL:-central:9000}"
 KAFKA="${KAFKA:-kafka:19092}"
 [ "$1" != "parar" ] && echo "Usando CENTRAL=$CENTRAL  KAFKA=$KAFKA"
-cd "$(dirname "$0")" || exit 1          # docker compose se ejecuta en la raiz del repo
 FICHERO="WM_WS/estaciones.txt"
 
 # nombre de los contenedores: WS-05 -> mon-ws-05 y eng-ws-05 (igual para todas)
