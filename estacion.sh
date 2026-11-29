@@ -11,6 +11,12 @@
 #   ./estacion.sh menu WS-05       -> abrir el menu de una que esta en segundo plano
 #                                     (opcion 5 del menu para salir, la estacion sigue funcionando)
 #   ./estacion.sh parar            -> apagar todas
+#   ./estacion.sh estado           -> ver que monitores y engines estan en marcha
+#
+# Para probar la resiliencia (tumbar una pieza y volver a levantarla):
+#   ./estacion.sh kill WS-05 engine   -> la mata en seco, como un crash (vale igual con monitor)
+#   ./estacion.sh stop WS-05 engine   -> la para bien: el programa se despide antes de cerrar
+#   ./estacion.sh levantar WS-05      -> vuelve a arrancar SOLO lo que le falte a esa estacion
 #
 # Por defecto usa la Central y el Kafka del docker compose local. Para usar otros (ej. Railway)
 # ponlos en el fichero .env (mira .env.ejemplo) o en la linea de comandos:
@@ -25,7 +31,7 @@ if [ -n "$CENTRAL" ] && [ -z "$KAFKA" ]; then echo "Falta export KAFKA=... (has 
 if [ -z "$CENTRAL" ] && [ -n "$KAFKA" ]; then echo "Falta export CENTRAL=... (has puesto KAFKA pero no CENTRAL)"; exit 1; fi
 CENTRAL="${CENTRAL:-central:9000}"
 KAFKA="${KAFKA:-kafka:19092}"
-[ "$1" != "parar" ] && echo "Usando CENTRAL=$CENTRAL  KAFKA=$KAFKA"
+case "$1" in parar|kill|stop|estado) ;; *) echo "Usando CENTRAL=$CENTRAL  KAFKA=$KAFKA" ;; esac
 FICHERO="WM_WS/estaciones.txt"
 
 # nombre de los contenedores: WS-05 -> mon-ws-05 y eng-ws-05 (igual para todas)
@@ -38,6 +44,16 @@ region() { grep -m1 "^$1#" "$FICHERO" | cut -d'#' -f3; }
 # si la estacion ya esta en marcha (su monitor existe) y si su engine esta en marcha
 en_marcha() { [ -n "$(docker ps -q --filter "name=^mon-$(nombre "$1")$")" ]; }
 engine_en_marcha() { [ -n "$(docker ps -q --filter "name=^eng-$(nombre "$1")$")" ]; }
+
+# con --rm docker borra el contenedor al pararse, pero tarda un poco: hasta que no lo borra
+# no se puede crear otro con el mismo nombre. Espera hasta 10 s
+esperar_borrado() {
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -z "$(docker ps -aq --filter "name=^$1$")" ] && return 0
+        sleep 1
+    done
+    docker rm -f "$1" > /dev/null 2>&1   # si sigue ahi, se quita a mano
+}
 
 # --progress quiet: que no salgan los mensajes de "Container ... Creating/Created"
 dc() { docker compose --progress quiet "$@"; }
@@ -121,6 +137,59 @@ case "$1" in
         abrir_menu "$2"
         ;;
 
+    # ---------- tumbar una pieza de una estacion (para probar la resiliencia) ----------
+    # kill = docker kill: SIGKILL, el programa muere en seco sin despedirse (simula un crash)
+    # stop = docker stop: SIGTERM, el programa se cierra bien (si en 10 s no lo hace, SIGKILL)
+    kill|stop)
+        [ -z "$2" ] || [ -z "$3" ] && { echo "Uso: ./estacion.sh $1 WS-05 monitor|engine"; exit 1; }
+        case "$3" in
+            monitor) C="mon-$(nombre "$2")" ;;
+            engine)  C="eng-$(nombre "$2")" ;;
+            *) echo "Pieza no valida: $3 (monitor o engine)"; exit 1 ;;
+        esac
+        [ -z "$(docker ps -q --filter "name=^$C$")" ] && { echo "$C no esta en marcha"; exit 1; }
+        docker "$1" "$C" > /dev/null && echo "$C: docker $1 hecho. Para levantarlo: ./estacion.sh levantar $2"
+        ;;
+
+    # ---------- volver a levantar solo lo que le falte a una estacion ----------
+    # Si solo cayo el engine no se toca el monitor, y al reves: el engine busca a su monitor
+    # por nombre cada pocos segundos y se reconecta solo al nuevo (minimo de modulos reiniciados)
+    levantar)
+        [ -z "$2" ] && { echo "Uso: ./estacion.sh levantar WS-05"; exit 1; }
+        UBI=$(ubicacion "$2")
+        REG=$(region "$2")
+        [ -z "$UBI" ] && { echo "$2 no esta en $FICHERO"; exit 1; }
+        if en_marcha "$2" && engine_en_marcha "$2"; then
+            echo "$2 ya tenia monitor y engine en marcha"
+            exit 0
+        fi
+        if ! en_marcha "$2"; then
+            esperar_borrado "mon-$(nombre "$2")"
+            lanzar_monitor "$2" "$UBI" "$REG" || { echo "No se ha podido arrancar el monitor de $2"; exit 1; }
+            echo "$2: monitor levantado"
+        fi
+        if ! engine_en_marcha "$2"; then
+            esperar_borrado "eng-$(nombre "$2")"
+            lanzar_engine "$2" || { echo "No se ha podido arrancar el engine de $2"; exit 1; }
+            echo "$2: engine levantado"
+        fi
+        ;;
+
+    # ---------- que piezas de cada estacion estan en marcha ----------
+    estado)
+        EN_MARCHA=$(docker ps --format '{{.Names}}')   # una sola consulta a docker para todas
+        printf "%-7s %-8s %-8s\n" "WS" "MONITOR" "ENGINE"
+        while IFS='#' read -r ID UBI REG; do
+            [ -z "$ID" ] && continue
+            M=caido
+            E=caido
+            echo "$EN_MARCHA" | grep -qx "mon-$(nombre "$ID")" && M=OK
+            echo "$EN_MARCHA" | grep -qx "eng-$(nombre "$ID")" && E=OK
+            [ "$M$E" = "caidocaido" ] && continue   # las que no se han lanzado no salen
+            printf "%-7s %-8s %-8s\n" "$ID" "$M" "$E"
+        done < "$FICHERO"
+        ;;
+
     # ---------- apagar todas ----------
     parar)
         docker rm -f $(docker ps -aq --filter name=mon-ws --filter name=eng-ws) > /dev/null 2>&1
@@ -131,7 +200,7 @@ case "$1" in
 
     # ---------- una estacion con su menu en esta terminal ----------
     "")
-        echo "Uso: ./estacion.sh WS-05 | todas [n] | menu WS-05 | parar"
+        echo "Uso: ./estacion.sh WS-05 | todas [n] | menu WS-05 | parar | estado | kill|stop WS-05 monitor|engine | levantar WS-05"
         exit 1
         ;;
     *)
