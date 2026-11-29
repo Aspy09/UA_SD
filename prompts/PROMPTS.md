@@ -6,7 +6,7 @@
 La usé para planificar, para que me explicara conceptos (sockets, Kafka, Docker) y para obtener el codigo por pasos pequeños, pidiendo la explicación de cada bloque. Cada paso lo escribí en mi rama, lo probé antes del commit y si fallaba, volvía con el error para ajustarlo.
 
 | Fecha | Prompt (resumen) | Qué hice con la respuesta |
-
+|---|---|---|
 | 14/10 | Revisar el código inicial y repartir tareas; clase de protocolo con tramas STX/ETX/LRC | Plan de fases y base de `Protocolo.java`, adaptada entre los dos |
 | 15/10 | Monitor: registro en la central y servidor del Engine con SALUD cada segundo, explicado bloque a bloque | Implementado y probado contra la central local |
 | 15/10 | Engine: conexión al Monitor y avería simulada con una tecla | Implementado y probado |
