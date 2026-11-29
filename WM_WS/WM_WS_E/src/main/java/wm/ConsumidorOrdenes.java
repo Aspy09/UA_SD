@@ -19,6 +19,10 @@ public class ConsumidorOrdenes extends Thread {
     private final String idWS;
     private final String region; // provincia: solo se leen las ordenes de su topic
 
+    // volatile: los escribe el hilo del shutdown hook y los lee este hilo
+    private volatile boolean cerrando = false;               // el programa se esta cerrando
+    private volatile KafkaConsumer<String, String> actual;   // consumidor en uso (cambia si se relanza)
+
     public ConsumidorOrdenes(String broker, String idWS, String region) {
         this.broker = broker;
         this.idWS = idWS;
@@ -26,6 +30,44 @@ public class ConsumidorOrdenes extends Thread {
     }
 
     public void run() {
+        // al cerrar el programa (Ctrl+C o docker stop) despedirse del grupo.
+        // Se registra una sola vez aqui fuera: si el consumidor se relanza no hay que repetirlo
+        Thread hiloConsumidor = Thread.currentThread();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            cerrando = true;
+            KafkaConsumer<String, String> c = actual;
+            if (c != null) c.wakeup(); // hace que poll() lance WakeupException
+            try {
+                hiloConsumidor.join(3000); // esperar a que se cierre bien
+            } catch (InterruptedException e) {
+                // nada
+            }
+        }));
+
+        // Si el consumidor falla (ej. kafka lento o reiniciandose) se crea otro a los 5 s.
+        // Antes el hilo moria: el engine seguia vivo y respondiendo al monitor pero ya no
+        // recibia ordenes, y nadie se enteraba
+        boolean primeraVez = true;
+        while (!cerrando) {
+            try {
+                consumir(primeraVez);
+                return; // consumir solo vuelve normal si el programa se esta cerrando
+            } catch (WakeupException e) {
+                return; // cierre normal. try-with-resources hace close() y kafka nos saca del grupo
+            } catch (Exception e) {
+                System.out.println("[KAFKA] Error en el consumidor de ordenes: " + e + ". Lo relanzo en 5 s");
+                primeraVez = false;
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }
+    }
+
+    // crea el consumidor y lee ordenes hasta que falle o se cierre el programa
+    private void consumir(boolean primeraVez) {
         //1.configurar el consumidor
         Properties props = new Properties();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker);
@@ -36,12 +78,19 @@ public class ConsumidorOrdenes extends Thread {
         props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 10000);
 
         try (KafkaConsumer<String, String> consumidor = new KafkaConsumer<>(props)) {
-            //2.suscribirse a las ordenes; al arrancar saltar al final para ignorar las antiguas
+            actual = consumidor;
+            if (cerrando) return; // el cierre llego mientras se creaba
+
+            //2.suscribirse a las ordenes
             consumidor.subscribe(List.of(KafkaEngine.ordenes(region)), new ConsumerRebalanceListener() {
                 public void onPartitionsAssigned(Collection<TopicPartition> particiones) {
-                    consumidor.seekToEnd(particiones);
-                    for (TopicPartition p : particiones) {
-                        consumidor.position(p); // calcular la posicion ya (seekToEnd es perezoso)
+                    // al arrancar el engine saltar al final para ignorar las ordenes antiguas.
+                    // Al relanzar NO: se sigue donde se quedo y no se pierden las de mientras tanto
+                    if (primeraVez) {
+                        consumidor.seekToEnd(particiones);
+                        for (TopicPartition p : particiones) {
+                            consumidor.position(p); // calcular la posicion ya (seekToEnd es perezoso)
+                        }
                     }
                     // solo estamos listos si kafka nos ha dado particiones de verdad
                     if (!particiones.isEmpty()) {
@@ -53,25 +102,13 @@ public class ConsumidorOrdenes extends Thread {
                 }
             });
 
-            // al cerrar el programa (Ctrl+C o docker stop) despedirse del grupo
-            Thread hiloConsumidor = Thread.currentThread();
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                consumidor.wakeup(); // hace que poll() lance WakeupException
-                try {
-                    hiloConsumidor.join(3000); // esperar a que se cierre bien
-                } catch (InterruptedException e) {
-                    // nada
-                }
-            }));
-
             //3.pedir mensajes nuevos todo el rato (si no hay, espera 1 s)
-            while (true) {
+            while (!cerrando) {
                 for (ConsumerRecord<String, String> m : consumidor.poll(Duration.ofSeconds(1))) {
                     String[] c = m.value().split("#");
                     // ORDEN#id_ws#... -> solo las nuestras o las de TODAS
                     if (c.length < 2) continue;
                     if (!c[1].equals(idWS) && !c[1].equals("TODAS")) continue;
-
                     System.out.println("[KAFKA] <- orden: " + m.value());
                     // try dentro del for: una orden mal escrita no debe parar el hilo
                     try {
@@ -81,10 +118,6 @@ public class ConsumidorOrdenes extends Thread {
                     }
                 }
             }
-        } catch (WakeupException e) {
-            //  cierre normal. try-with-resources hace close() y kafka nos saca del grupo
-        } catch (Exception e) {
-            System.out.println("[KAFKA] Error en el consumidor de ordenes: " + e);
         }
     }
 }
