@@ -75,7 +75,7 @@ Argumentos del Monitor: `<puerto_para_engine> <ip_central:puerto> <id_ws> <ubica
 |---|---|---|
 | `REGISTRO#<id_ws>#<ubicacion>#<provincia>` | `OK#<id_ws>` | Si el ID no existe en BD, lo da de alta (con su provincia). Lo marca `DISPONIBLE` (o `FUERA_DE_SERVICIO` si estaba bloqueada). |
 | | `KO#<id_ws>#REGION_DESCONOCIDA` | Si la provincia no es una de las 5. |
-| | `KO#<id_ws>#<motivo>` | Ej. `KO#WS-01#YA_CONECTADA` si ya hay otro Monitor con ese ID. El Monitor termina. |
+| | `KO#<id_ws>#<motivo>` | Ej. `KO#WS-01#REGION_DESCONOCIDA`. El Monitor termina. Excepción: con `YA_CONECTADA` (la CENTRAL aún ve la conexión anterior del mismo Monitor, recién reiniciado) reintenta 3 veces cada 5 s y solo termina si sigue. Si la CENTRAL no contesta, reintenta cada 5 s. |
 | `AVERIA#<id_ws>` | `OK#<id_ws>` | Marca `FUGA`. Si estaba regando, ordena `PARAR`. |
 | `RESUELTO#<id_ws>` | `OK#<id_ws>` | Marca `DISPONIBLE`. |
 | `VIDA#<id_ws>` | `OK#<id_ws>` | Mensaje de vida: el Monitor lo manda cada segundo (si no ha mandado otra cosa). |
