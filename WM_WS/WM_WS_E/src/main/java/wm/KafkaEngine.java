@@ -17,6 +17,9 @@ public class KafkaEngine {
     }
     public static final String TELEMETRIA = "wm.telemetria";
     public static final String ERRORES = "wm.errores"; // los errores se los mando a la central
+
+    public static final String LATIDO = "wm.latido"; // la central publica aqui un latido cada segundo
+    
     private static boolean escuchando = false;
     private static String broker;
     private static KafkaProducer<String, String> productor;

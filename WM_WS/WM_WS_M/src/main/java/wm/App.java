@@ -139,7 +139,7 @@ public class App {
     private static void mantenerCentral() {
         // 1) Si estabamos conectados, comprueba que central sigue ahi
         if (central != null && !centralViva()) {
-            System.out.println("Conexion con CENTRAL perdida. Reintentando cada 5s ...");
+            System.out.println("Imposible conectar con WM_Central. Reintentando cada 5 s ...");
             cerrarCentral();
         }
 
