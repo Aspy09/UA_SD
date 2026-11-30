@@ -217,3 +217,33 @@ La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respue
 |---|---|
 | `CLIMA#<id_ws>#ON#<motivo>` | Empieza una alerta de clima |
 | `CLIMA#<id_ws>#OFF` | Termina la alerta |
+
+## 8. Release 2: WM_Registry (HTTPS)
+
+Módulo `WM_Registry`: API REST por **HTTPS** (TLS) para dar de alta y de baja las WS. Guarda las estaciones en su propia SQLite (`registro.db`). Del token solo se guarda el hash SHA-256.
+
+| Método | Ruta | Parámetros | Respuesta |
+|---|---|---|---|
+| POST | `/registro` | `id`, `ubicacion`, `provincia` | `201 {"id","token","caduca"}`. Si ya existía, le da un token nuevo |
+| GET | `/registro` | | Estaciones dadas de alta (sin token) |
+| GET | `/registro/<id_ws>` | | Una estación. `404` si no está dada de alta |
+| DELETE | `/registro/<id_ws>` | | Baja |
+| POST | `/validar` | `id`, `token` | `{"valido":true,"provincia"}` o `{"valido":false,"motivo":"NO_REGISTRADA|TOKEN_INCORRECTO|TOKEN_CADUCADO"}` |
+
+Los parámetros van como formulario (`id=WS-14&ubicacion=...`). Alta, baja y validar necesitan la cabecera `X-API-Key`.
+
+Configuración por variables de entorno (nada secreto en el código):
+
+| Variable | Para qué |
+|---|---|
+| `PORT` | Puerto HTTPS (por defecto 8443) |
+| `KEYSTORE_FILE` o `KEYSTORE_B64` | Certificado `.p12` (ruta, o el archivo en base64 para Railway) |
+| `KEYSTORE_PASS` | Contraseña del certificado |
+| `REGISTRY_CLAVE` | Clave que hay que mandar en `X-API-Key` |
+| `TOKEN_HORAS` | Horas que dura un token (por defecto 24) |
+
+Certificado autofirmado de prueba (no se sube a GitHub):
+```
+keytool -genkeypair -alias wm -keyalg RSA -keysize 2048 -validity 365 -storetype PKCS12 \
+  -keystore wm.p12 -dname "CN=localhost, OU=SD, O=UA, C=ES" -ext SAN=dns:localhost,ip:127.0.0.1
+```
