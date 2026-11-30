@@ -1,0 +1,169 @@
+package wm;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+// API_Central: api rest de la central (release 2). la usan el Front y WM_W
+//   GET    /api/estaciones               -> todas las estaciones
+//   GET    /api/estaciones/WS-14         -> una estacion
+//   PUT    /api/estaciones/WS-14/clima   -> WM_W avisa de mal tiempo (?motivo=lluvia)
+//   DELETE /api/estaciones/WS-14/clima   -> WM_W avisa de que el tiempo vuelve a ser bueno
+//   GET    /api/operarios                -> operarios dados de alta
+//   GET    /api/riegos                   -> ultimos riegos con sus pasos
+//   GET    /api/alertas                  -> ultimas alertas
+// todo devuelve json. va en el mismo servidor http que el panel
+public class ApiCentral {
+
+    public static void registrar(HttpServer servidor) {
+        servidor.createContext("/api/estaciones", ApiCentral::estaciones);
+        servidor.createContext("/api/operarios", ApiCentral::operarios);
+        servidor.createContext("/api/riegos", ApiCentral::riegos);
+        servidor.createContext("/api/alertas", ApiCentral::alertas);
+    }
+
+    // /api/estaciones[/id[/clima]]
+    private static void estaciones(HttpExchange ex) throws IOException {
+        if (preflight(ex)) return;
+        // "/api/estaciones/WS-14/clima" -> ["", "api", "estaciones", "WS-14", "clima"]
+        String[] partes = ex.getRequestURI().getPath().split("/");
+        String metodo = ex.getRequestMethod();
+
+        if (partes.length == 3 && metodo.equals("GET")) {
+            StringBuilder json = new StringBuilder("[");
+            synchronized (Estaciones.class) { // leerlas todas sin que cambien a medias
+                List<Estacion> lista = new ArrayList<>(Estaciones.todas());
+                lista.sort(Comparator.comparing(Estacion::getId));
+                for (int i = 0; i < lista.size(); i++) {
+                    if (i > 0) json.append(",");
+                    json.append(json(lista.get(i)));
+                }
+            }
+            PanelWeb.responder(ex, 200, "application/json; charset=utf-8", json.append("]").toString());
+            return;
+        }
+
+        if (partes.length < 4) {
+            error(ex, 405, "Metodo no permitido");
+            return;
+        }
+        String id = partes[3];
+
+        if (partes.length == 4 && metodo.equals("GET")) {
+            String json;
+            synchronized (Estaciones.class) {
+                Estacion ws = Estaciones.buscar(id);
+                json = ws == null ? null : json(ws);
+            }
+            if (json == null) error(ex, 404, "No existe la estacion " + id);
+            else PanelWeb.responder(ex, 200, "application/json; charset=utf-8", json);
+            return;
+        }
+
+        if (partes.length == 5 && partes[4].equals("clima")) {
+            boolean existe;
+            if (metodo.equals("PUT")) {
+                String motivo = PanelWeb.parametros(ex.getRequestURI().getRawQuery()).getOrDefault("motivo", "mal tiempo");
+                existe = Estaciones.alertaClima(id, motivo);
+            } else if (metodo.equals("DELETE")) {
+                existe = Estaciones.finClima(id);
+            } else {
+                error(ex, 405, "Usa PUT o DELETE");
+                return;
+            }
+            if (!existe) error(ex, 404, "No existe la estacion " + id);
+            else PanelWeb.responder(ex, 200, "application/json; charset=utf-8", "{\"resultado\":\"OK\"}");
+            return;
+        }
+        error(ex, 404, "Ruta no encontrada");
+    }
+
+    private static void operarios(HttpExchange ex) throws IOException {
+        if (preflight(ex) || !soloGet(ex)) return;
+        StringBuilder json = new StringBuilder("[");
+        try {
+            List<String[]> lista = BaseDatos.listarOperarios();
+            for (int i = 0; i < lista.size(); i++) {
+                String[] o = lista.get(i);
+                if (i > 0) json.append(",");
+                json.append("{\"id\":").append(PanelWeb.texto(o[0]))
+                    .append(",\"nombre\":").append(PanelWeb.texto(o[1]))
+                    .append(",\"region\":").append(PanelWeb.texto(o[2])).append("}");
+            }
+        } catch (Exception e) {
+            error(ex, 500, "Error en la base de datos");
+            return;
+        }
+        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", json.append("]").toString());
+    }
+
+    private static void riegos(HttpExchange ex) throws IOException {
+        if (preflight(ex) || !soloGet(ex)) return;
+        StringBuilder json = new StringBuilder("[");
+        synchronized (Operaciones.class) {
+            List<Operaciones.Operacion> ops = Operaciones.todas();
+            for (int i = 0; i < ops.size(); i++) {
+                Operaciones.Operacion op = ops.get(i);
+                if (i > 0) json.append(",");
+                json.append("{\"id\":").append(PanelWeb.texto(op.id))
+                    .append(",\"ws\":").append(PanelWeb.texto(op.ws))
+                    .append(",\"origen\":").append(PanelWeb.texto(op.origen))
+                    .append(",\"segundos\":").append(op.segundos)
+                    .append(",\"estado\":").append(PanelWeb.texto(op.estado))
+                    .append(",\"volumen\":").append(op.volumen)
+                    .append(",\"pasos\":").append(lista(op.pasos)).append("}");
+            }
+        }
+        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", json.append("]").toString());
+    }
+
+    private static void alertas(HttpExchange ex) throws IOException {
+        if (preflight(ex) || !soloGet(ex)) return;
+        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", lista(Mensajes.ultimasAlertas()));
+    }
+
+    // una estacion en json
+    private static String json(Estacion ws) {
+        return "{\"id\":" + PanelWeb.texto(ws.getId())
+            + ",\"ubicacion\":" + PanelWeb.texto(ws.getUbicacion())
+            + ",\"region\":" + PanelWeb.texto(ws.getRegion())
+            + ",\"estado\":" + PanelWeb.texto(ws.getEstado().toString())
+            + ",\"bloqueada\":" + ws.isBloqueada()
+            + ",\"alertaClima\":" + PanelWeb.texto(ws.getAlertaClima())
+            + ",\"caudal\":" + ws.getCaudal()
+            + ",\"volumen\":" + ws.getVolumen()
+            + ",\"operario\":" + PanelWeb.texto(ws.getOperario()) + "}";
+    }
+
+    private static String lista(List<String> textos) {
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < textos.size(); i++) {
+            if (i > 0) json.append(",");
+            json.append(PanelWeb.texto(textos.get(i)));
+        }
+        return json.append("]").toString();
+    }
+
+    private static boolean soloGet(HttpExchange ex) throws IOException {
+        if (ex.getRequestMethod().equals("GET")) return true;
+        error(ex, 405, "Usa GET");
+        return false;
+    }
+
+    // antes de un PUT o DELETE desde otro dominio el navegador pregunta con OPTIONS si se puede
+    private static boolean preflight(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("OPTIONS")) return false;
+        ex.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, PUT, DELETE, OPTIONS");
+        ex.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+        PanelWeb.responder(ex, 200, "text/plain", "");
+        return true;
+    }
+
+    private static void error(HttpExchange ex, int codigo, String texto) throws IOException {
+        PanelWeb.responder(ex, codigo, "application/json; charset=utf-8", "{\"error\":" + PanelWeb.texto(texto) + "}");
+    }
+}
