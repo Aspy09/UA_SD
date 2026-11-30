@@ -55,7 +55,7 @@ public class Estaciones {
         ws.setUbicacion(ubicacion);
         ws.setRegion(region);
         guardar(ws);
-        cambiarEstado(ws, ws.isBloqueada() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
+        cambiarEstado(ws, ws.fueraDeServicio() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
         return "OK#" + id;
     }
 
@@ -75,7 +75,7 @@ public class Estaciones {
 
     public static synchronized void resuelto(String id) {
         Estacion ws = estaciones.get(id);
-        cambiarEstado(ws, ws.isBloqueada() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
+        cambiarEstado(ws, ws.fueraDeServicio() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
     }
 
     public static synchronized void desconectar(String id) {
@@ -116,10 +116,42 @@ public class Estaciones {
         ws.setBloqueada(false);
         guardar(ws);
         KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "ACTIVAR#" + id);
-        if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO) {
+        // si sigue la alerta de clima se queda fuera de servicio hasta que WM_W la cancele
+        if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && ws.getAlertaClima() == null) {
             cambiarEstado(ws, EstadoWS.DISPONIBLE);
         }
         return true;
+    }
+
+    // alerta de clima de WM_W (lluvia o helada): la estacion no puede regar hasta que se cancele.
+    // si esta regando, el riego acaba con normalidad y luego pasa a fuera de servicio (en terminarRiego)
+    public static synchronized boolean alertaClima(String id, String motivo) {
+        Estacion ws = estaciones.get(id);
+        if (ws == null) return false;
+        if (motivo.equals(ws.getAlertaClima())) return true; // ya la teniamos, WM_W la repite
+        ws.setAlertaClima(motivo);
+        Mensajes.alerta("Alerta de clima en " + id + " (" + motivo + ")");
+        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "CLIMA#" + id + "#ON#" + motivo);
+        if (ws.getEstado() == EstadoWS.DISPONIBLE) cambiarEstado(ws, EstadoWS.FUERA_DE_SERVICIO);
+        return true;
+    }
+
+    // WM_W avisa de que el clima vuelve a ser bueno
+    public static synchronized boolean finClima(String id) {
+        Estacion ws = estaciones.get(id);
+        if (ws == null) return false;
+        if (ws.getAlertaClima() == null) return true; // no tenia alerta
+        ws.setAlertaClima(null);
+        Mensajes.add("Fin de la alerta de clima en " + id);
+        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "CLIMA#" + id + "#OFF");
+        // vuelve a estar disponible salvo que la central tambien la haya bloqueado
+        if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && !ws.isBloqueada()) cambiarEstado(ws, EstadoWS.DISPONIBLE);
+        return true;
+    }
+
+    // una estacion concreta (null si no existe), para la api
+    public static Estacion buscar(String id) {
+        return estaciones.get(id);
     }
 
     // dar de baja una estacion (solo si esta desconectada), devuelve null si se puede o el motivo si no
@@ -198,7 +230,7 @@ public class Estaciones {
 
         // si estaba regando vuelve a disponible, si tiene fuga o esta desconectada se queda igual
         if (ws.getEstado() == EstadoWS.REGANDO) {
-            cambiarEstado(ws, ws.isBloqueada() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
+            cambiarEstado(ws, ws.fueraDeServicio() ? EstadoWS.FUERA_DE_SERVICIO : EstadoWS.DISPONIBLE);
         }
         return operario;
     }

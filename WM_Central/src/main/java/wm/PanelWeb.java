@@ -26,6 +26,7 @@ public class PanelWeb {
         servidor.createContext("/", PanelWeb::pagina);
         servidor.createContext("/api/estado", PanelWeb::estado);
         servidor.createContext("/api/orden", PanelWeb::orden);
+        ApiCentral.registrar(servidor); // API_Central: /api/estaciones, /api/operarios, /api/riegos...
         servidor.start(); // va en sus propios hilos, no bloquea el main
     }
 
@@ -190,7 +191,7 @@ public class PanelWeb {
     }
 
     // "accion=riego&ws=WS-01" -> {accion=riego, ws=WS-01}
-    private static Map<String, String> parametros(String query) {
+    static Map<String, String> parametros(String query) {
         Map<String, String> p = new HashMap<>();
         if (query == null) return p;
         for (String par : query.split("&")) {
@@ -203,14 +204,16 @@ public class PanelWeb {
     }
 
     // texto para json: entre comillas y escapando \ y "
-    private static String texto(String s) {
+    static String texto(String s) {
         if (s == null) return "null";
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    private static void responder(HttpExchange ex, int codigo, String tipo, String cuerpo) throws IOException {
+    static void responder(HttpExchange ex, int codigo, String tipo, String cuerpo) throws IOException {
         byte[] bytes = cuerpo.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", tipo);
+        // CORS: el Front esta en otro dominio y el navegador solo le deja leer la respuesta con esto
+        ex.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         ex.sendResponseHeaders(codigo, bytes.length);
         try (OutputStream out = ex.getResponseBody()) {
             out.write(bytes);
