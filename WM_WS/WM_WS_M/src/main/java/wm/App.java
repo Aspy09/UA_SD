@@ -27,11 +27,8 @@ public class App {
 
     private static int intentosYaConectada = 0; // registros seguidos respondidos con YA_CONECTADA
 
-    // Conecta con central, saluda y se registra
-    // Devuelve true si central nos acepta. Nunca tira excepciones
-    // Conecta con central, saluda y se registra
+     // Conecta con central, saluda y se registra
     // Devuelve true si central nos acepta. Si nos rechaza de verdad, termina el programa
-    // conexion anterior (tarda hasta 5 s) y se arregla sola. Si sigue tras 3 intentos (10 s)
     private static boolean conectarCentral() {
 
         ultimoIntento = System.currentTimeMillis();
@@ -59,7 +56,7 @@ public class App {
             if (!respuesta.startsWith("OK#")) {
                 s.close();
                 // YA_CONECTADA justo tras reiniciar el monitor: la central aun no ha visto caer nuestra
-                // conexion anterior (tarda hasta 5 s) y se arregla sola. Si sigue tras 3 intentos (15 s)
+                // conexion anterior (tarda hasta 5 s) y se arregla sola. Si sigue tras 3 intentos (10 s)
                 // es que hay otro monitor de verdad con este ID
                 if (respuesta.endsWith("#YA_CONECTADA") && ++intentosYaConectada < 3) {
                     System.out.println("CENTRAL aun tiene abierta la conexion anterior de " + idWS + ". Reintento en 5 s");
