@@ -1,10 +1,9 @@
 package wm;
 
-import java.net.ServerSocket;
-import java.net.Socket;
-
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 public class App {
 
@@ -26,10 +25,10 @@ public class App {
     private static Socket socketCentral = null;
     private static Protocolo central = null;
 
-    private static boolean registroRechazado = false; // central nos dijo KO (por ejm ID repetido)
+    private static int intentosYaConectada = 0; // registros seguidos respondidos con YA_CONECTADA
 
-    // Conecta con central, saluda y se registra
-    // Devuelve true si central nos acepta. Nunca tira excepciones
+     // Conecta con central, saluda y se registra
+    // Devuelve true si central nos acepta. Si nos rechaza de verdad, termina el programa
     private static boolean conectarCentral() {
 
         ultimoIntento = System.currentTimeMillis();
@@ -46,11 +45,26 @@ public class App {
                 return false;
             }
             String respuesta = p.recibirTrama();
-            if (respuesta == null || !respuesta.startsWith("OK#")) {
-                System.out.println("Registro rechazado: " + respuesta);
+
+            // Sin respuesta no es un rechazo: la central puede estar arrancando
+            // (el proxy de railway acepta la conexion y luego la cierra). Se reintenta
+            if (respuesta == null) {
+                System.out.println("CENTRAL no respondio al registro. Reintento en 5 s");
                 s.close();
-                registroRechazado = true;
                 return false;
+            }
+            if (!respuesta.startsWith("OK#")) {
+                s.close();
+                // YA_CONECTADA justo tras reiniciar el monitor: la central aun no ha visto caer nuestra
+                // conexion anterior (tarda hasta 5 s) y se arregla sola. Si sigue tras 3 intentos (10 s)
+                // es que hay otro monitor de verdad con este ID
+                if (respuesta.endsWith("#YA_CONECTADA") && ++intentosYaConectada < 3) {
+                    System.out.println("CENTRAL aun tiene abierta la conexion anterior de " + idWS + ". Reintento en 5 s");
+                    return false;
+                }
+                // rechazo de verdad (provincia desconocida, ID repetido...): reintentar no lo arregla
+                System.out.println("Registro rechazado: " + respuesta + ". El monitor termina");
+                System.exit(1);
             }
 
             // Ahora con el registro confirmado guardamos la conexion
@@ -59,6 +73,7 @@ public class App {
             System.out.println("Estacion " + idWS + " registrada en CENTRAL");
 
             averiaAvisada = false; // central nos acaba de registrar como DISPONIBLE
+            intentosYaConectada = 0;
 
             return true;
         } catch (IOException e) {
@@ -128,7 +143,7 @@ public class App {
             cerrarCentral();
         }
 
-        // 2) Si no estamos conectados,reintenta (max cada 5 s)
+        // 2) Si no estamos conectados reintenta (max c/5 s)
         if (central == null) {
             if (System.currentTimeMillis() - ultimoIntento < 5000) return;
             if (!conectarCentral()) return;
@@ -144,7 +159,7 @@ public class App {
                 cerrarCentral();
             }
         }
-        // 4) Si no hemos mandado nada, mensaje de vida (como mucho uno por segundo)
+        // 4) Si no hemos mandado nada mensaje de vida (max 1 p s)
         else if (System.currentTimeMillis() - ultimaVida >= 1000) {
             ultimaVida = System.currentTimeMillis();
             if (!enviarVida()) {
@@ -216,9 +231,9 @@ public class App {
         int puertoEngine = Integer.parseInt(args[0]);
 
         // 2) Primer registro. Si central no esta, se reintentara mas tarde
-        // pero si nos dice KO terminamos
+        // (si nos rechaza de verdad, conectarCentral termina el programa)
+
         conectarCentral();
-        if (registroRechazado) System.exit(1);
 
         // 3) Servidor para el engine. accept() espera como mucho 1s,
         // asi aunque no haya engine se sigue vigilando la conexion con central
