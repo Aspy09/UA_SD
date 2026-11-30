@@ -194,3 +194,26 @@ CENTRAL → wm.notificaciones  RIEGO#FO-01#WS-04#11.4#0.2
 WS-04   → wm.telemetria      FIN#WS-04#684.0#60#TIEMPO
 CENTRAL → wm.notificaciones  RESUMEN#FO-01#WS-04#684.0#60#TIEMPO
 ```
+
+---
+
+## 7. Release 2: API_Central (REST)
+
+La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respuestas son JSON y llevan la cabecera CORS `Access-Control-Allow-Origin: *` para que el Front (en otro dominio) pueda usarla.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| GET | `/api/estaciones` | Todas las estaciones (estado, caudal, volumen, operario, bloqueada, alertaClima) |
+| GET | `/api/estaciones/<id_ws>` | Una estación. `404` si no existe |
+| PUT | `/api/estaciones/<id_ws>/clima?motivo=<texto>` | WM_W avisa de lluvia o helada |
+| DELETE | `/api/estaciones/<id_ws>/clima` | WM_W avisa de que el clima vuelve a ser favorable |
+| GET | `/api/operarios` | Operarios dados de alta |
+| GET | `/api/riegos` | Últimos riegos con todos sus pasos |
+| GET | `/api/alertas` | Últimas alertas |
+
+**Alerta de clima:** si la WS está libre pasa a `FUERA_DE_SERVICIO`. Si está regando, el riego termina con normalidad y después pasa a `FUERA_DE_SERVICIO`. Al cancelarse vuelve a `DISPONIBLE`, salvo que también esté bloqueada por la central. La CENTRAL avisa al Engine por `wm.ordenes.<PROVINCIA>`:
+
+| Mensaje | Cuándo |
+|---|---|
+| `CLIMA#<id_ws>#ON#<motivo>` | Empieza una alerta de clima |
+| `CLIMA#<id_ws>#OFF` | Termina la alerta |
