@@ -3,3 +3,5 @@ target/
 *.db
 .vscode/
 ClientePrueba.java
+*.p12
+*.jks
