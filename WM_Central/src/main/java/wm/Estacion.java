@@ -7,6 +7,7 @@ public class Estacion {
     private String region = "ALICANTE"; // provincia, decide a que topic de ordenes se le mandan
     private EstadoWS estado;
     private boolean bloqueada; // bloqueada por la central, se guarda aunque se desconecte
+    private String alertaClima; // motivo de la alerta de WM_W (lluvia, helada...), null si hace buen tiempo
 
     // datos del riego para el panel
     private String operario; // quien pidio el riego, null si esta libre
@@ -27,6 +28,9 @@ public class Estacion {
     public String getRegion() { return region; }
     public EstadoWS getEstado() { return estado; }
     public boolean isBloqueada() { return bloqueada; }
+    public String getAlertaClima() { return alertaClima; }
+    // fuera de servicio si la ha bloqueado la central o si hay alerta de clima
+    public boolean fueraDeServicio() { return bloqueada || alertaClima != null; }
     public String getOperario() { return operario; }
     public String getOperacion() { return operacion; }
     public long getReservadaDesde() { return reservadaDesde; }
@@ -37,6 +41,7 @@ public class Estacion {
     public void setRegion(String region) { this.region = region; }
     public void setEstado(EstadoWS estado) { this.estado = estado; }
     public void setBloqueada(boolean bloqueada) { this.bloqueada = bloqueada; }
+    public void setAlertaClima(String alertaClima) { this.alertaClima = alertaClima; }
     public void setOperario(String operario) { this.operario = operario; }
     public void setOperacion(String operacion) { this.operacion = operacion; }
     public void setReservadaDesde(long reservadaDesde) { this.reservadaDesde = reservadaDesde; }
