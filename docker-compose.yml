@@ -71,6 +71,21 @@ services:
     depends_on:
       - central
     profiles: ["interactivo"]
+  
+  # Oficina del clima (WM_W), con menu:  docker compose run --rm clima
+  clima:
+    build: ./WM_W
+    environment:
+      API_CENTRAL: ${API_CENTRAL:-http://central:8080}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      FICHERO_CLIMA: /app/datos/clima.txt
+    volumes:
+      - ./WM_W/datos:/app/datos   # carpeta montada: clima.txt se edita desde fuera sin reiniciar
+    stdin_open: true
+    tty: true
+    depends_on:
+      - central
+    profiles: ["interactivo"]
 
 volumes:
   central-datos:  
