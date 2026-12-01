@@ -39,13 +39,15 @@ public class ConsumidorFO extends Thread {
         props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 10000);
 
         try (KafkaConsumer<String, String> consumidor = new KafkaConsumer<>(props)) {
-            //2.dos topics, cada uno leido desde un sitio distinto
-            consumidor.subscribe(List.of(KafkaFO.NOTIFICACIONES, KafkaFO.ESTACIONES),
+            //2.tres topics, cada uno leido desde un sitio distinto
+                consumidor.subscribe(List.of(KafkaFO.NOTIFICACIONES, KafkaFO.ESTACIONES, KafkaFO.LATIDO),
                     new ConsumerRebalanceListener() {
                 public void onPartitionsAssigned(Collection<TopicPartition> particiones) {
                     for (TopicPartition p : particiones) {
                         if (p.topic().equals(KafkaFO.ESTACIONES)) {
                             consumidor.seekToBeginning(List.of(p)); // todo el historial: estado de todas
+                        } else if (p.topic().equals(KafkaFO.LATIDO)) {
+                            consumidor.seekToEnd(List.of(p));       // latido: siempre solo el actual
                         } else if (consumidor.committed(Set.of(p)).get(p) == null) {
                             consumidor.seekToEnd(List.of(p));       // notificaciones, primera vez: solo las nuevas
                         }
@@ -80,6 +82,8 @@ public class ConsumidorFO extends Thread {
                     try {
                         if (m.topic().equals(KafkaFO.ESTACIONES)) {
                             App.actualizarEstacion(m.value());
+                        } else if (m.topic().equals(KafkaFO.LATIDO)) {
+                            App.latidoCentral();
                         } else {
                             App.notificacion(m.value());
                         }

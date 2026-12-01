@@ -122,6 +122,10 @@ public class App {
             System.out.println("Estacion AVERIADA (sin conexion con el monitor): no se puede regar");
             return;
         }
+        if (Estacion.isSinCentral()) {
+            System.out.println("Imposible conectar con WM_Central: no se admiten riegos nuevos");
+            return;
+        }
         System.out.println("Segundos de riego:");
         if (!sc.hasNextLine()) return;
         try {

@@ -81,20 +81,21 @@ public class ConsumidorOrdenes extends Thread {
             actual = consumidor;
             if (cerrando) return; // el cierre llego mientras se creaba
 
-            //2.suscribirse a las ordenes
-            consumidor.subscribe(List.of(KafkaEngine.ordenes(region)), new ConsumerRebalanceListener() {
+             //2.suscribirse a las ordenes y al latido de la central
+            consumidor.subscribe(List.of(KafkaEngine.ordenes(region), KafkaEngine.LATIDO), new ConsumerRebalanceListener() {
                 public void onPartitionsAssigned(Collection<TopicPartition> particiones) {
-                    // al arrancar el engine saltar al final para ignorar las ordenes antiguas.
-                    // Al relanzar NO: se sigue donde se quedo y no se pierden las de mientras tanto
-                    if (primeraVez) {
-                        consumidor.seekToEnd(particiones);
-                        for (TopicPartition p : particiones) {
+                    for (TopicPartition p : particiones) {
+                        // latido: siempre desde el final (uno viejo haria creer que la central esta viva)
+                        // ordenes: al arrancar desde el final; al relanzar, donde se quedo (no perder ninguna)
+                        if (p.topic().equals(KafkaEngine.LATIDO) || primeraVez) {
+                            consumidor.seekToEnd(List.of(p));
                             consumidor.position(p); // calcular la posicion ya (seekToEnd es perezoso)
                         }
                     }
                     // solo estamos listos si kafka nos ha dado particiones de verdad
                     if (!particiones.isEmpty()) {
                         System.out.println("[KAFKA] Listo para recibir ordenes de " + idWS);
+                        Estacion.vigilarCentral();
                         App.iniciarMenu();
                     }
                 }
@@ -105,6 +106,11 @@ public class ConsumidorOrdenes extends Thread {
             //3.pedir mensajes nuevos todo el rato (si no hay, espera 1 s)
             while (!cerrando) {
                 for (ConsumerRecord<String, String> m : consumidor.poll(Duration.ofSeconds(1))) {
+                    if (m.topic().equals(KafkaEngine.LATIDO)) {
+                        Estacion.latidoCentral();
+                        continue;
+                    }
+                    
                     String[] c = m.value().split("#");
                     // ORDEN#id_ws#... -> solo las nuestras o las de TODAS
                     if (c.length < 2) continue;
