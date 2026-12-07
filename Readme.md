@@ -247,3 +247,32 @@ Certificado autofirmado de prueba (no se sube a GitHub):
 keytool -genkeypair -alias wm -keyalg RSA -keysize 2048 -validity 365 -storetype PKCS12 \
   -keystore wm.p12 -dname "CN=localhost, OU=SD, O=UA, C=ES" -ext SAN=dns:localhost,ip:127.0.0.1
 ```
+
+## 9. Release 2: autenticación, cifrado y auditoría en la CENTRAL
+
+**Socket TLS.** Si la CENTRAL tiene certificado (`KEYSTORE_FILE` o `KEYSTORE_B64`, y `KEYSTORE_PASS`, igual que el Registry), el socket con los Monitores va por TLS. Sin certificado funciona como en la Release 1.
+
+**Autenticación con token.** Si además tiene `REGISTRY_URL` (ej. `https://localhost:8443`) y `REGISTRY_CLAVE`, la WS ya no se registra con `REGISTRO`: tiene que autenticarse con el token que le dio el Registry. La CENTRAL lo comprueba en `/validar` del Registry.
+
+| Petición (Monitor → CENTRAL) | Respuesta | Qué hace CENTRAL |
+|---|---|---|
+| `AUTENTICAR#<id_ws>#<token>#<ubicacion>#<provincia>` | `OK#<id_ws>#<clave_aes_base64>` | Token válido: registra la WS y le da una clave AES-256 **única para esa WS** |
+| | `KO#<id_ws>#NO_REGISTRADA` / `TOKEN_INCORRECTO` / `TOKEN_CADUCADO` / `REGISTRY_NO_RESPONDE` | Se deniega y queda en la auditoría |
+| `REGISTRO#...` (Release 1) | `KO#<id_ws>#USA_AUTENTICAR` | Con Registry configurado ya no se acepta |
+| `VIDA#<id_ws>` | `KO#<id_ws>#CLAVE_REVOCADA` | Si la CENTRAL le ha revocado la clave. El Monitor tiene que volver a mandar `AUTENTICAR` (desde su menú) |
+
+**Cifrado de Kafka (AES-256-GCM).** Todos los mensajes entre la CENTRAL y una WS autenticada van cifrados con su clave:
+```
+<id_ws>#<base64( iv de 12 bytes + mensaje cifrado con su etiqueta GCM )>
+```
+El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<PROVINCIA>` (CENTRAL → Engine) y en `wm.solicitudes` y `wm.telemetria` cuando los manda una WS. Los operarios (FO) no cifran.
+
+¿Por qué AES-GCM? Es cifrado simétrico estándar y además autentica: si el mensaje se cambia por el camino o se cifró con otra clave, el descifrado falla. Entonces la CENTRAL muestra `Imposible conectar con <id_ws>. Mensajes no comprensibles` y lo apunta en la auditoría. Con la seguridad activa, un mensaje de una WS sin cifrar se descarta.
+
+**Revocar claves.** Opción 6 del menú de la CENTRAL, acción `revocar` de `/api/orden` o `DELETE /api/estaciones/<id_ws>/clave`. La WS pasa a `FUERA_DE_SERVICIO` (si estaba regando, se le manda `PARAR`) hasta que se vuelve a autenticar y recibe una clave nueva.
+
+**Auditoría.** `auditoria.log` (una línea JSON por evento) y `GET /api/auditoria`:
+```
+{"fecha":"2026-12-07 09:07:04","ip":"127.0.0.1","quien":"WS-14","accion":"AUTENTICACION_OK","detalle":"Parque del Retiro (MADRID)"}
+```
+Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `MENSAJE_NO_COMPRENSIBLE`, `MENSAJE_SIN_CIFRAR`.
