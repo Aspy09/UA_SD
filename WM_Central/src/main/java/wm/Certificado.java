@@ -20,9 +20,9 @@ public class Certificado {
 
     // null si no hay certificado configurado (entonces todo va sin cifrar, como en la release 1)
     public static SSLContext contexto() throws Exception {
-        String pass = System.getenv("KEYSTORE_PASS");
-        String b64 = System.getenv("KEYSTORE_B64");
-        String archivo = System.getenv("KEYSTORE_FILE");
+        String pass = variable("KEYSTORE_PASS");
+        String b64 = variable("KEYSTORE_B64");
+        String archivo = variable("KEYSTORE_FILE");
         if (pass == null || (b64 == null && archivo == null)) return null;
 
         KeyStore ks = KeyStore.getInstance("PKCS12");
@@ -40,5 +40,11 @@ public class Certificado {
         SSLContext ssl = SSLContext.getInstance("TLS");
         ssl.init(kmf.getKeyManagers(), tmf.getTrustManagers(), null);
         return ssl;
+    }
+
+    // una variable de entorno vacia cuenta como no puesta (docker compose las deja vacias si no estan en el .env)
+    static String variable(String nombre) {
+        String v = System.getenv(nombre);
+        return v == null || v.isBlank() ? null : v;
     }
 }

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WaterManagement · Front</title>
+<script src="/config.js"></script>
+<style>
+  :root { --verde:#2e9e5b; --verde-osc:#12352a; --rojo:#d93636; --naranja:#ef8b17; --gris:#8a9590; --fondo:#eef2f0; --texto:#1c2a24; --borde:#dfe6e2; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "DejaVu Sans", Arial, sans-serif; background: var(--fondo); color: var(--texto); }
+  header { background: var(--verde-osc); color:#fff; padding: 12px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { margin:0; font-size: 19px; }
+  header small { color:#b8d4c6; }
+  #estado { font-size: 13px; padding: 4px 10px; border-radius: 12px; background:#1f5a42; }
+  #estado.mal { background: var(--rojo); }
+  main { padding: 16px 20px; max-width: 1400px; margin: 0 auto; }
+  #error { display:none; background:#fde2e2; color:#8a1c1c; border-left:5px solid var(--rojo); padding:10px 14px; border-radius:6px; margin-bottom:14px; font-weight:bold; }
+  .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:16px; }
+  .kpi { background:#fff; border-radius:8px; padding:10px 14px; border-left:5px solid var(--gris); }
+  .kpi b { font-size: 24px; display:block; }
+  .kpi.DISPONIBLE, .kpi.REGANDO { border-color: var(--verde); } .kpi.FUGA { border-color: var(--rojo); }
+  .kpi.FUERA_DE_SERVICIO { border-color: var(--naranja); }
+  .fila { display:grid; grid-template-columns: 2.2fr 1fr; gap:16px; }
+  @media (max-width: 900px) { .fila { grid-template-columns: 1fr; } }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .5px; color:#4a5c54; margin: 4px 0 8px; display:flex; justify-content:space-between; align-items:center; }
+  select { font-size: 13px; padding: 3px 6px; }
+  .ws { display:grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap:10px; }
+  .tarjeta { background:#fff; border-radius:8px; overflow:hidden; border:1px solid var(--borde); }
+  .tarjeta .franja { color:#fff; font-weight:bold; font-size:12px; padding:5px 10px; background: var(--gris); }
+  .DISPONIBLE .franja { background: var(--verde); }
+  .REGANDO .franja { background: var(--verde); animation: parpadeo 1s infinite; }
+  .FUGA .franja { background: var(--rojo); }
+  .FUERA_DE_SERVICIO .franja { background: var(--naranja); }
+  @keyframes parpadeo { 50% { background: #8fdcb0; } }
+  .tarjeta .cuerpo { padding: 8px 10px; font-size: 12.5px; line-height: 1.5; }
+  .tarjeta .id { font-size: 17px; font-weight: bold; }
+  .etiqueta { display:inline-block; font-size: 11px; padding: 1px 6px; border-radius: 8px; margin: 2px 3px 0 0; background:#e7ece9; }
+  .ok { background:#dff3e7; color:#1d6b40; } .mal { background:#fde2e2; color:#8a1c1c; } .aviso { background:#fff0d9; color:#8a5300; }
+  .caja { background:#fff; border-radius:8px; border:1px solid var(--borde); padding: 8px 10px; margin-bottom:14px; max-height: 300px; overflow:auto; font-size: 12.5px; }
+  .caja div { padding: 3px 0; border-bottom: 1px solid #f0f3f1; }
+  .caja.alertas div { color:#8a1c1c; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  td, th { text-align:left; padding: 3px 5px; border-bottom: 1px solid #f0f3f1; }
+  .vacio { color:#8a9590; font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>WaterManagement · Front</h1><small>Panel de la central · datos de API_Central</small></div>
+  <span id="estado">Conectando...</span>
+</header>
+<main>
+  <div id="error"></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="fila">
+    <section>
+      <h2>Estaciones de riego <select id="provincia"><option value="">Todas las provincias</option></select></h2>
+      <div class="ws" id="estaciones"></div>
+      <h2 style="margin-top:16px">Riegos</h2>
+      <div class="caja"><table id="riegos"></table></div>
+    </section>
+    <aside>
+      <h2>Alertas, errores y clima</h2>
+      <div class="caja alertas" id="alertas"></div>
+      <h2>Actividad</h2>
+      <div class="caja" id="mensajes"></div>
+      <h2>Operarios</h2>
+      <div class="caja"><table id="operarios"></table></div>
+      <h2>Auditoría</h2>
+      <div class="caja" id="auditoria"></div>
+    </aside>
+  </div>
+</main>
+<script>
+  // la direccion de la api viene de /config.js (la pone el servidor con la variable API_CENTRAL)
+  const API = window.API_CENTRAL;
+  const ESTADOS = ['DISPONIBLE', 'REGANDO', 'FUGA', 'FUERA_DE_SERVICIO', 'DESCONECTADA'];
+  const NOMBRE = { DISPONIBLE: 'Disponible', REGANDO: 'Regando', FUGA: 'Fuga', FUERA_DE_SERVICIO: 'Fuera de Servicio', DESCONECTADA: 'Desconectada' };
+  const $ = id => document.getElementById(id);
+
+  // escapar texto antes de meterlo en el html (que nadie pueda colar codigo en un nombre)
+  function esc(t) {
+    return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  async function pedir(ruta) {
+    const r = await fetch(API + ruta);
+    if (!r.ok) throw new Error(ruta + ' respondio ' + r.status);
+    return r.json();
+  }
+
+  function pintarEstaciones(lista) {
+    // selector de provincias con las que haya
+    const sel = $('provincia'), elegida = sel.value;
+    const provincias = [...new Set(lista.map(w => w.region))].sort();
+    if (sel.options.length - 1 !== provincias.length) {
+      sel.innerHTML = '<option value="">Todas las provincias</option>' + provincias.map(p => '<option>' + esc(p) + '</option>').join('');
+      sel.value = elegida;
+    }
+    const filtradas = lista.filter(w => !sel.value || w.region === sel.value);
+
+    // resumen por estado
+    $('kpis').innerHTML = ESTADOS.map(e => '<div class="kpi ' + e + '"><b>' + filtradas.filter(w => w.estado === e).length + '</b>' + NOMBRE[e] + '</div>').join('');
+
+    $('estaciones').innerHTML = filtradas.length ? filtradas.map(w => {
+      // registro y token: autenticada (tiene clave), revocada o sin autenticar
+      const registro = w.revocada ? '<span class="etiqueta mal">Clave revocada</span>'
+                     : w.autenticada ? '<span class="etiqueta ok">Autenticada (token)</span>'
+                     : '<span class="etiqueta">Sin autenticar</span>';
+      const clima = w.alertaClima ? '<span class="etiqueta aviso">Alerta de clima: ' + esc(w.alertaClima) + '</span>' : '<span class="etiqueta ok">Clima OK</span>';
+      const riego = w.estado === 'REGANDO'
+        ? '<div>Caudal: <b>' + w.caudal.toFixed(1) + ' L/min</b> · Volumen: <b>' + w.volumen.toFixed(2) + ' L</b><br>Operario: <b>' + esc(w.operario) + '</b></div>'
+        : '<div>Agua suministrada: ' + w.volumen.toFixed(2) + ' L</div>';
+      return '<div class="tarjeta ' + esc(w.estado) + '"><div class="franja">' + esc(NOMBRE[w.estado] || w.estado) + '</div><div class="cuerpo">'
+        + '<div class="id">' + esc(w.id) + '</div><div>' + esc(w.ubicacion) + ' · ' + esc(w.region) + '</div>'
+        + riego + registro + clima + (w.bloqueada ? '<span class="etiqueta aviso">Bloqueada</span>' : '') + '</div></div>';
+    }).join('') : '<div class="vacio">No hay estaciones</div>';
+  }
+
+  function pintarLista(id, textos) {
+    $(id).innerHTML = textos.length ? textos.map(t => '<div>' + esc(t) + '</div>').join('') : '<div class="vacio">Nada todavía</div>';
+  }
+
+  async function actualizar() {
+    try {
+      const [estaciones, riegos, alertas, mensajes, operarios, auditoria] = await Promise.all([
+        pedir('/api/estaciones'), pedir('/api/riegos'), pedir('/api/alertas'),
+        pedir('/api/mensajes'), pedir('/api/operarios'), pedir('/api/auditoria')]);
+      pintarEstaciones(estaciones);
+      $('riegos').innerHTML = riegos.length
+        ? '<tr><th>Operación</th><th>WS</th><th>Pedido por</th><th>Volumen</th><th>Estado</th></tr>' + riegos.map(o =>
+            '<tr><td>' + esc(o.id) + '</td><td>' + esc(o.ws) + '</td><td>' + esc(o.origen) + '</td><td>' + o.volumen.toFixed(2) + ' L</td><td>' + esc(o.estado) + '</td></tr>').join('')
+        : '<tr><td class="vacio">Todavía no hay riegos</td></tr>';
+      pintarLista('alertas', alertas);
+      pintarLista('mensajes', mensajes);
+      $('operarios').innerHTML = operarios.map(o => '<tr><td><b>' + esc(o.id) + '</b></td><td>' + esc(o.nombre) + '</td><td>' + esc(o.region) + '</td></tr>').join('');
+      pintarLista('auditoria', auditoria.slice(0, 25).map(e => e.fecha.slice(11) + '  ' + e.quien + '  ' + e.accion + (e.ip ? '  (' + e.ip + ')' : '') + '  ' + (e.detalle || '')));
+      $('error').style.display = 'none';
+      $('estado').className = '';
+      $('estado').textContent = 'Conectado a API_Central · ' + new Date().toLocaleTimeString();
+    } catch (e) {
+      // API_Central caida o sin red: se avisa y se sigue intentando
+      $('error').style.display = 'block';
+      $('error').textContent = 'Imposible conectar con API_Central (' + API + '). Reintentando...';
+      $('estado').className = 'mal';
+      $('estado').textContent = 'Sin conexión con API_Central';
+    }
+  }
+
+  $('provincia').addEventListener('change', actualizar);
+  actualizar();
+  setInterval(actualizar, 2000); // cada 2 s
+</script>
+</body>
+</html>

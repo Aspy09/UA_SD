@@ -276,3 +276,20 @@ El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<P
 {"fecha":"2026-12-07 09:07:04","ip":"127.0.0.1","quien":"WS-14","accion":"AUTENTICACION_OK","detalle":"Parque del Retiro (MADRID)"}
 ```
 Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `MENSAJE_NO_COMPRENSIBLE`, `MENSAJE_SIN_CIFRAR`.
+
+## 10. Release 2: Front (Node.js) y despliegue local
+
+Módulo `WM_Front`: servidor Node.js sin librerías externas (`server.js`) que sirve la página `public/index.html`. La página pide **todo** a API_Central cada 2 s: estaciones (estado y color, ubicación, provincia, caudal, volumen, operario, si está autenticada con token o con la clave revocada, alerta de clima), riegos, operarios, alertas y errores, actividad y auditoría. Si API_Central no responde muestra `Imposible conectar con API_Central` y sigue reintentando. Se puede abrir en varios navegadores a la vez.
+
+| Variable | Para qué |
+|---|---|
+| `API_CENTRAL` | Dirección de API_Central que usará el navegador (ej. `http://localhost:8080`) |
+| `PORT` | Puerto del Front (por defecto 3000) |
+
+**Release 2 en local con docker compose** (perfil `release2`):
+1. Copia `.env.ejemplo` a `.env` y pon `KEYSTORE_PASS`, `REGISTRY_CLAVE` y `REGISTRY_URL=https://registry:8443`. El `.env` no se sube a GitHub.
+2. Crea el certificado en `certs/wm.p12` con el comando `keytool` del `.env.ejemplo` (con la misma contraseña). La carpeta `certs/` tampoco se sube.
+3. `docker compose --profile release2 up -d --build kafka central registry front`
+4. Front en `http://localhost:3000`, panel y API_Central en `http://localhost:8080`, Registry en `https://localhost:8443`.
+
+Sin `.env` la central arranca como en la Release 1 (sin TLS ni token).
