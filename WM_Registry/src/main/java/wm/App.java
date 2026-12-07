@@ -24,8 +24,8 @@ public class App {
         int puerto = 8443;
         if (args.length >= 1) puerto = Integer.parseInt(args[0]);
         else if (System.getenv("PORT") != null) puerto = Integer.parseInt(System.getenv("PORT"));
-        String clave = System.getenv("REGISTRY_CLAVE");
-        String pass = System.getenv("KEYSTORE_PASS");
+        String clave = variable("REGISTRY_CLAVE");
+        String pass = variable("KEYSTORE_PASS");
         long horas = System.getenv("TOKEN_HORAS") != null ? Long.parseLong(System.getenv("TOKEN_HORAS")) : 24;
         if (clave == null || pass == null) {
             System.out.println("Faltan variables de entorno: REGISTRY_CLAVE y KEYSTORE_PASS (y KEYSTORE_B64 o KEYSTORE_FILE)");
@@ -62,10 +62,16 @@ public class App {
     }
 
     private static InputStream abrirCertificado() throws Exception {
-        String b64 = System.getenv("KEYSTORE_B64");
+        String b64 = variable("KEYSTORE_B64");
         if (b64 != null) return new ByteArrayInputStream(Base64.getDecoder().decode(b64.trim()));
-        String archivo = System.getenv("KEYSTORE_FILE");
+        String archivo = variable("KEYSTORE_FILE");
         if (archivo == null) throw new IllegalStateException("falta KEYSTORE_B64 o KEYSTORE_FILE");
         return Files.newInputStream(Path.of(archivo));
+    }
+
+    // una variable vacia cuenta como no puesta: con REGISTRY_CLAVE vacia cualquiera podria dar altas
+    private static String variable(String nombre) {
+        String v = System.getenv(nombre);
+        return v == null || v.isBlank() ? null : v;
     }
 }

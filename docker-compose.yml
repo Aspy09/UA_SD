@@ -31,11 +31,18 @@ services:
     environment:
       PUERTO_SOCKETS: 9000
       KAFKA_BROKER: kafka:19092
+      # release 2: seguridad. Los secretos vienen del .env (no se sube a github). Si estan vacios
+      # la central funciona como en la release 1 (sin tls ni token)
+      KEYSTORE_FILE: /certs/wm.p12
+      KEYSTORE_PASS: ${KEYSTORE_PASS:-}
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      REGISTRY_CLAVE: ${REGISTRY_CLAVE:-}
     ports:
       - "9000:9000"
-      - "8080:8080"         # panel web: http://localhost:8080
+      - "8080:8080"         # panel web y API_Central: http://localhost:8080
     volumes:
-      - central-datos:/data   # la bd sqlite sobrevive a los reinicios
+      - central-datos:/data   # la bd sqlite y la auditoria sobreviven a los reinicios
+      - ./certs:/certs:ro     # certificado (no se sube a github)
     # para poder usar el menu de la central con  docker attach ua_sd-central-1
     stdin_open: true
     tty: true
@@ -87,5 +94,32 @@ services:
       - central
     profiles: ["interactivo"]
 
+  # release 2: alta y baja de estaciones por https
+  registry:
+    build: ./WM_Registry
+    environment:
+      PORT: 8443
+      KEYSTORE_FILE: /certs/wm.p12
+      KEYSTORE_PASS: ${KEYSTORE_PASS:-}
+      REGISTRY_CLAVE: ${REGISTRY_CLAVE:-}
+      TOKEN_HORAS: ${TOKEN_HORAS:-24}
+    ports:
+      - "8443:8443"         # https://localhost:8443/registro
+    volumes:
+      - registry-datos:/data
+      - ./certs:/certs:ro
+    profiles: ["release2"]
+
+  # release 2: panel web en node.js que pide todo a API_Central
+  front:
+    build: ./WM_Front
+    environment:
+      PORT: 3000
+      API_CENTRAL: ${API_CENTRAL:-http://localhost:8080}   # la usa el navegador, por eso localhost
+    ports:
+      - "3000:3000"         # http://localhost:3000
+    profiles: ["release2"]
+
 volumes:
-  central-datos:  
+  central-datos:
+  registry-datos:  

@@ -6,3 +6,4 @@ ClientePrueba.java
 *.p12
 *.jks
 .env
+certs/

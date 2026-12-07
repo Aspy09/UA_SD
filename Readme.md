@@ -215,6 +215,11 @@ La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respue
 | GET | `/api/operarios` | Operarios dados de alta |
 | GET | `/api/riegos` | Últimos riegos con todos sus pasos |
 | GET | `/api/alertas` | Últimas alertas |
+| GET | `/api/mensajes` | Actividad reciente |
+| DELETE | `/api/estaciones/<id_ws>/clave` | Revocar la clave de una WS |
+| GET | `/api/auditoria?quien=&accion=&ip=&desde=&hasta=&texto=&limite=` | Consulta de la auditoría (ver sección 9) |
+
+Las consultas (GET) no necesitan autenticación.
 
 **Alerta de clima:** si la WS está libre pasa a `FUERA_DE_SERVICIO`. Si está regando, el riego termina con normalidad y después pasa a `FUERA_DE_SERVICIO`. Al cancelarse vuelve a `DISPONIBLE`, salvo que también esté bloqueada por la central. La CENTRAL avisa al Engine por `wm.ordenes.<PROVINCIA>`:
 
@@ -252,3 +257,61 @@ Certificado autofirmado de prueba (no se sube a GitHub):
 keytool -genkeypair -alias wm -keyalg RSA -keysize 2048 -validity 365 -storetype PKCS12 \
   -keystore wm.p12 -dname "CN=localhost, OU=SD, O=UA, C=ES" -ext SAN=dns:localhost,ip:127.0.0.1
 ```
+
+## 9. Release 2: autenticación, cifrado y auditoría en la CENTRAL
+
+**Socket TLS.** Si la CENTRAL tiene certificado (`KEYSTORE_FILE` o `KEYSTORE_B64`, y `KEYSTORE_PASS`, igual que el Registry), el socket con los Monitores va por TLS. Sin certificado funciona como en la Release 1.
+
+**Autenticación con token.** Si además tiene `REGISTRY_URL` (ej. `https://localhost:8443`) y `REGISTRY_CLAVE`, la WS ya no se registra con `REGISTRO`: tiene que autenticarse con el token que le dio el Registry. La CENTRAL lo comprueba en `/validar` del Registry.
+
+| Petición (Monitor → CENTRAL) | Respuesta | Qué hace CENTRAL |
+|---|---|---|
+| `AUTENTICAR#<id_ws>#<token>#<ubicacion>#<provincia>` | `OK#<id_ws>#<clave_aes_base64>` | Token válido: registra la WS y le da una clave AES-256 **única para esa WS** |
+| | `KO#<id_ws>#NO_REGISTRADA` / `TOKEN_INCORRECTO` / `TOKEN_CADUCADO` / `REGISTRY_NO_RESPONDE` | Se deniega y queda en la auditoría |
+| `REGISTRO#...` (Release 1) | `KO#<id_ws>#USA_AUTENTICAR` | Con Registry configurado ya no se acepta |
+| `RECONECTAR#<id_ws>#<prueba>` | `OK#<id_ws>` | La WS ya estaba autenticada (se cayó la CENTRAL o se reinició el Monitor). `prueba` = el propio `id_ws` cifrado con su clave. No hace falta token ni Registry |
+| | `KO#<id_ws>#NO_AUTENTICADA` / `PRUEBA_INCORRECTA` | No tiene clave (revocada o nunca se autenticó) o la prueba no se descifra: tiene que registrarse y autenticarse otra vez |
+| `VIDA#<id_ws>` | `KO#<id_ws>#CLAVE_REVOCADA` | Si la CENTRAL le ha revocado la clave. El Monitor tiene que volver a mandar `AUTENTICAR` (desde su menú) |
+
+**Registrar y autenticar son dos pasos distintos.** Registrar = alta en el Registry (`POST /registro`), que guarda el hash del token y su caducidad. Autenticar = `AUTENTICAR` en la CENTRAL con ese token: aquí es donde se comprueba la caducidad. En el Monitor son dos opciones separadas del menú.
+
+**Las claves se guardan.** Generar y repartir una clave cuesta, así que no se pierden: la CENTRAL las guarda en la tabla `claves` de su BD (`id`, `clave`, `creada`) y el Monitor en su archivo de claves. Si la CENTRAL se cae, al volver las carga y la WS solo manda `RECONECTAR`. La clave dura hasta que se revoca a mano. Si el aparato muere (pierde su archivo de claves) es como una WS nueva: registrarse y autenticarse otra vez. El mensaje de vida (`VIDA`) no necesita volver a autenticarse.
+
+**Cifrado de Kafka (AES-256-GCM).** Todos los mensajes entre la CENTRAL y una WS autenticada van cifrados con su clave:
+```
+<id_ws>#<base64( iv de 12 bytes + mensaje cifrado con su etiqueta GCM )>
+```
+El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<PROVINCIA>` (CENTRAL → Engine) y en `wm.solicitudes` y `wm.telemetria` cuando los manda una WS. Los operarios (FO) no cifran.
+
+¿Por qué AES-GCM? Es cifrado simétrico estándar y además autentica: si el mensaje se cambia por el camino o se cifró con otra clave, el descifrado falla. Entonces la CENTRAL muestra `Imposible conectar con <id_ws>. Mensajes no comprensibles` y lo apunta en la auditoría. Con la seguridad activa, un mensaje de una WS sin cifrar se descarta.
+
+**Revocar claves.** Opción 6 del menú de la CENTRAL, acción `revocar` de `/api/orden` o `DELETE /api/estaciones/<id_ws>/clave`. La WS pasa a `FUERA_DE_SERVICIO` (si estaba regando, se le manda `PARAR`) hasta que se vuelve a autenticar y recibe una clave nueva.
+
+**Auditoría estructurada.** No es un log: cada evento es una fila de la tabla `auditoria` de la BD de la CENTRAL (`num`, `fecha`, `ip`, `quien`, `accion`, `detalle`), y se consulta con filtros:
+```
+GET /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
+[{"fecha":"2026-12-07 11:45:01","ip":"192.168.1.85","quien":"WS-08","accion":"MENSAJE_INCORRECTO",
+  "detalle":"wm.solicitudes: \"RIEGO#WS-08#WS-08#diez\" (java.lang.NumberFormatException: For input string: \"diez\")"}]
+```
+Filtros (todos opcionales): `quien`, `accion`, `ip`, `desde` y `hasta` (`2026-12-07 09:00`), `texto` (busca en el detalle) y `limite` (100 por defecto, máximo 1000). El Front tiene los mismos filtros. `quien` es siempre la WS u operario al que le pasa (también cuando lo hace la CENTRAL o WM_W).
+
+Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `RECONEXION_OK`, `RECONEXION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `MENSAJE_INCORRECTO` (mal escrito), `MENSAJE_NO_COMPRENSIBLE` (no se descifra), `MENSAJE_SIN_CIFRAR`.
+
+**IP.** Se guarda siempre que se puede: la del socket del Monitor, la de quien llama a la API (o `X-Forwarded-For` detrás del proxy de Railway) y, en Kafka, la que manda cada módulo en la cabecera `ip` del mensaje (Engine y FO la ponen al producir).
+
+## 10. Release 2: Front (Node.js) y despliegue local
+
+Módulo `WM_Front`: servidor Node.js sin librerías externas (`server.js`) que sirve la página `public/index.html`. La página pide **todo** a API_Central cada 2 s: estaciones (estado y color, ubicación, provincia, caudal, volumen, operario, si está autenticada con token o con la clave revocada, alerta de clima), riegos, operarios, alertas y errores, actividad y auditoría. Si API_Central no responde muestra `Imposible conectar con API_Central` y sigue reintentando. Se puede abrir en varios navegadores a la vez.
+
+| Variable | Para qué |
+|---|---|
+| `API_CENTRAL` | Dirección de API_Central que usará el navegador (ej. `http://localhost:8080`) |
+| `PORT` | Puerto del Front (por defecto 3000) |
+
+**Release 2 en local con docker compose** (perfil `release2`):
+1. Copia `.env.ejemplo` a `.env` y pon `KEYSTORE_PASS`, `REGISTRY_CLAVE` y `REGISTRY_URL=https://registry:8443`. El `.env` no se sube a GitHub.
+2. Crea el certificado en `certs/wm.p12` con el comando `keytool` del `.env.ejemplo` (con la misma contraseña). La carpeta `certs/` tampoco se sube.
+3. `docker compose --profile release2 up -d --build kafka central registry front`
+4. Front en `http://localhost:3000`, panel y API_Central en `http://localhost:8080`, Registry en `https://localhost:8443`.
+
+Sin `.env` la central arranca como en la Release 1 (sin TLS ni token).

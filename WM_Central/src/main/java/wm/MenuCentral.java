@@ -32,6 +32,9 @@ public class MenuCentral extends Thread {
                 case "5":
                     orden(sc, "baja");
                     break;
+                case "6":
+                    orden(sc, "revocar");
+                    break;
                 case "":
                     break; // Enter suelto vuelve a mostrar el menu
                 default:
@@ -44,7 +47,7 @@ public class MenuCentral extends Thread {
     private static void mostrarMenu() {
         System.out.println();
         System.out.println("=== CENTRAL ===");
-        System.out.println("1) Ver estaciones  2) Regar  3) Bloquear (fuera de servicio)  4) Activar  5) Dar de baja");
+        System.out.println("1) Ver estaciones  2) Regar  3) Bloquear (fuera de servicio)  4) Activar  5) Dar de baja  6) Revocar clave");
         System.out.print("Opcion: ");
     }
 
@@ -110,6 +113,9 @@ public class MenuCentral extends Thread {
                 case "baja":
                     String motivo = Estaciones.darDeBaja(id); // solo las desconectadas
                     if (motivo != null) System.out.println("No se puede dar de baja " + id + ": " + motivo);
+                    break;
+                case "revocar":
+                    Estaciones.revocar(id, null); // fuera de servicio hasta que su monitor se autentique otra vez
                     break;
             }
         }

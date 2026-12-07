@@ -5,10 +5,62 @@ import java.sql.SQLException;
 // que hacer con cada mensaje de riego que llega por kafka
 // cada riego tiene su numero de operacion (OP-0007) y se apuntan sus pasos en Operaciones
 public class Riegos {
+    // ip del modulo que mando el mensaje que se esta procesando (cabecera "ip" de kafka), para la auditoria
+    static final ThreadLocal<String> IP = new ThreadLocal<>();
+    // clave del mensaje de kafka (el id de quien lo manda), por si el texto viene tan mal que no se sabe de quien es
+    private static final ThreadLocal<String> CLAVE = new ThreadLocal<>();
 
     // lo llama el consumidor con cada mensaje
+    public static void procesar(String topic, String mensaje, String ip, String clave) {
+        IP.set(ip);
+        CLAVE.set(clave);
+        try {
+            procesar(topic, mensaje);
+        } finally {
+            IP.remove();
+            CLAVE.remove();
+        }
+    }
+
+    // mensaje mal escrito: alerta en el panel y fila en la auditoria (para poder buscar luego que mando cada ws)
+    private static void incorrecto(String topic, String mensaje, String[] c, String que) {
+        Mensajes.alerta(que + ": " + mensaje);
+        String quien = c.length > 1 ? c[1] : CLAVE.get();
+        Auditoria.evento(IP.get(), quien, "MENSAJE_INCORRECTO", topic + ": \"" + mensaje + "\" (" + que + ")");
+    }
+
     public static void procesar(String topic, String mensaje) {
         String[] c = mensaje.split("#");
+
+        // mensaje cifrado de una ws: id_ws#cifrado (el id en claro para saber con que clave descifrar)
+        boolean cifrado = c.length == 2 && Estaciones.buscar(c[0]) != null;
+        if (cifrado) {
+            String clave = Claves.de(c[0]);
+            try {
+                if (clave != null) {
+                    mensaje = Cifrado.descifrar(c[1], clave);
+                } else {
+                    // sin clave: solo se acepta el final del riego que se corto al revocarla (telemetria y FIN)
+                    String antigua = Claves.revocada(c[0]);
+                    if (antigua == null) throw new IllegalStateException("la ws no tiene clave");
+                    mensaje = Cifrado.descifrar(c[1], antigua);
+                    if (mensaje.startsWith("FIN#")) Claves.olvidarRevocada(c[0]);
+                    else if (!mensaje.startsWith("RIEGO#")) throw new IllegalStateException("clave revocada");
+                }
+            } catch (Exception e) {
+                // clave distinta, revocada o mensaje cambiado por el camino: no se entiende
+                Mensajes.alerta("Imposible conectar con " + c[0] + ". Mensajes no comprensibles");
+                Auditoria.evento(IP.get(), c[0], "MENSAJE_NO_COMPRENSIBLE", topic + ": " + e.getMessage());
+                return;
+            }
+            c = mensaje.split("#");
+        } else if (ClienteRegistry.activo() && !topic.equals(KafkaCentral.ERRORES)
+                && (topic.equals(KafkaCentral.TELEMETRIA) || (c.length > 1 && Estaciones.buscar(c[1]) != null))) {
+            // con la seguridad activa todo lo que manda una ws tiene que venir cifrado (los operarios no cifran)
+            Mensajes.alerta("Mensaje sin cifrar de una estacion, se descarta: " + mensaje);
+            Auditoria.evento(IP.get(), c.length > 1 ? c[1] : "?", "MENSAJE_SIN_CIFRAR", topic);
+            return;
+        }
 
         // error de otro modulo: ERROR#quien#texto -> a las alertas del panel
         if (topic.equals(KafkaCentral.ERRORES)) {
@@ -23,12 +75,16 @@ public class Riegos {
             if (c[0].equals("RIEGO") && c.length == 4) {
                 solicitarRiego(c[1], c[2], Integer.parseInt(c[3]));
             } else {
-                Mensajes.alerta("Solicitud con formato incorrecto: " + mensaje);
+                incorrecto(topic, mensaje, c, "Solicitud con formato incorrecto");
             }
             return;
         }
 
         // telemetria del engine: CODIGO#id_ws#...
+        if (c.length < 2) {
+            incorrecto(topic, mensaje, c, "Telemetria sin id de estacion");
+            return;
+        }
         String idWS = c[1];
         switch (c[0]) {
             case "INICIADO":
@@ -44,7 +100,7 @@ public class Riegos {
                 finRiego(idWS, c[2], c[3], c[4]);
                 break;
             default:
-                Mensajes.alerta("Telemetria desconocida: " + mensaje);
+                incorrecto(topic, mensaje, c, "Telemetria desconocida");
         }
     }
 
@@ -87,9 +143,9 @@ public class Riegos {
         Operaciones.paso(op, idWS + " esta disponible, queda reservada");
 
         //3.decirle al engine que empiece, se autoriza cuando conteste INICIADO
-        String topic = KafkaCentral.ordenes(Estaciones.region(idWS));
-        KafkaCentral.enviar(topic, idWS, "INICIAR#" + idWS + "#" + origen + "#" + segundos);
-        Operaciones.paso(op, "INICIAR enviado por " + topic);
+        KafkaCentral.orden(Estaciones.region(idWS), idWS, "INICIAR#" + idWS + "#" + origen + "#" + segundos);
+        Operaciones.paso(op, "INICIAR enviado por " + KafkaCentral.ordenes(Estaciones.region(idWS))
+                + (Claves.tiene(idWS) ? " (cifrado)" : ""));
         notificar(origen, "INFO#" + origen + "#" + idWS + "#Esperando confirmacion de la estacion");
         Operaciones.paso(op, "INFO a " + origen + ": esperando confirmacion de la estacion");
     }
@@ -101,6 +157,7 @@ public class Riegos {
         Operaciones.paso(op, "INICIADO: " + idWS + " ha abierto la valvula");
         Mensajes.add(op + " " + idWS + " empieza a regar (" + origen + ")");
         notificar(origen, "AUTORIZADO#" + origen + "#" + idWS);
+        Auditoria.evento(IP.get(), origen, "RIEGO_AUTORIZADO", idWS + " (" + op + ")");
         Operaciones.paso(op, "AUTORIZADO enviado a " + origen);
     }
 
@@ -146,6 +203,7 @@ public class Riegos {
     }
 
     private static void denegar(String op, String origen, String idWS, String motivo) {
+        Auditoria.evento(IP.get(), origen, "RIEGO_DENEGADO", idWS + ": " + motivo);
         Mensajes.alerta(op + " Denegado " + idWS + " a " + origen + ": " + motivo);
         notificar(origen, "DENEGADO#" + origen + "#" + idWS + "#" + motivo);
         Operaciones.paso(op, "DENEGADO a " + origen + ": " + motivo);
