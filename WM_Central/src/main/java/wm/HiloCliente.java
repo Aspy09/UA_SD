@@ -6,9 +6,11 @@ import java.net.*;
 public class HiloCliente extends Thread {
     private Socket skCliente;
     private String idWS = null; // ID de la estacion de esta conexion (null hasta que se registre)
+    private String ip;          // desde donde se conecta el monitor, para la auditoria
 
     public HiloCliente(Socket skCliente) {
         this.skCliente = skCliente;
+        this.ip = skCliente.getInetAddress().getHostAddress();
     }
 
     public void run() {
@@ -52,10 +54,58 @@ public class HiloCliente extends Thread {
         }
     }
 
+    // comprobar el token con el registry y, si es bueno, dar a la ws su clave de cifrado
+    private String autenticar(String[] campos) {
+        if (campos.length < 5) return "KO#FORMATO_INCORRECTO";
+        String id = campos[1], token = campos[2], ubicacion = campos[3], region = campos[4].toUpperCase();
+        if (!ClienteRegistry.activo()) return "KO#" + id + "#SIN_REGISTRY";
+        // en una conexion solo se puede autenticar una ws (la misma puede repetir si le revocan la clave)
+        if (idWS != null && !idWS.equals(id)) return "KO#" + id + "#ID_INCORRECTO";
+        if (!KafkaCentral.esRegion(region)) return "KO#" + id + "#REGION_DESCONOCIDA";
+
+        //1.preguntar al registry si el token es bueno
+        String motivo = ClienteRegistry.validar(id, token);
+        if (motivo != null) {
+            Auditoria.evento(ip, id, "AUTENTICACION_FALLIDA", motivo);
+            Mensajes.alerta("Autenticacion fallida de " + id + " desde " + ip + ": " + motivo);
+            return "KO#" + id + "#" + motivo;
+        }
+
+        //2.registrarla (o volver a ponerla en marcha si era una reautenticacion)
+        if (idWS == null) {
+            Estaciones.quitarRevocada(id);
+            String respuesta = Estaciones.registrar(id, ubicacion, region);
+            if (!respuesta.startsWith("OK#")) {
+                Auditoria.evento(ip, id, "AUTENTICACION_FALLIDA", respuesta);
+                return respuesta;
+            }
+            idWS = id;
+        } else {
+            Estaciones.quitarRevocada(id);
+        }
+
+        //3.clave aes nueva y unica para esta ws
+        try {
+            String clave = Claves.nueva(id);
+            Auditoria.evento(ip, id, "AUTENTICACION_OK", ubicacion + " (" + region + ")");
+            return "OK#" + id + "#" + clave;
+        } catch (Exception e) {
+            return "KO#" + id + "#ERROR_CLAVE";
+        }
+    }
+
     // Decide que hacer con cada peticion y devuelve la respuesta para el Monitor
     private String procesar(String[] campos) {
         String codigo = campos[0];
 
+        // release 2: AUTENTICAR#id#token#ubicacion#provincia -> OK#id#clave_aes o KO#id#motivo
+        if (codigo.equals("AUTENTICAR")) return autenticar(campos);
+
+        // registro sin token de la release 1: solo si la central no tiene registry configurado
+        if (codigo.equals("REGISTRO") && ClienteRegistry.activo()) {
+            Auditoria.evento(ip, campos.length > 1 ? campos[1] : "?", "AUTENTICACION_FALLIDA", "intenta REGISTRO sin token");
+            return "KO#" + (campos.length > 1 ? campos[1] : "") + "#USA_AUTENTICAR";
+        }
         if (codigo.equals("REGISTRO")) {
             if (campos.length < 3) return "KO#FORMATO_INCORRECTO";
             if (idWS != null) return "KO#" + idWS + "#YA_REGISTRADA";
@@ -73,6 +123,8 @@ public class HiloCliente extends Thread {
 
         switch (codigo) {
             case "VIDA": // mensaje de vida, solo hay que contestar
+                // si la central le ha revocado la clave se lo decimos: tiene que volver a autenticarse
+                if (ClienteRegistry.activo() && !Claves.tiene(idWS)) return "KO#" + idWS + "#CLAVE_REVOCADA";
                 return "OK#" + idWS;
             case "AVERIA":
                 Estaciones.averia(idWS);
