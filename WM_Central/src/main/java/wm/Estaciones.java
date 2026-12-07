@@ -26,6 +26,7 @@ public class Estaciones {
         if (nuevo == EstadoWS.FUGA || nuevo == EstadoWS.DESCONECTADA) Mensajes.alerta(ws.toString());
         else Mensajes.add(ws.toString());
         publicar(ws);
+        Auditoria.evento(null, ws.getId(), "CAMBIO_ESTADO", nuevo.toString());
     }
 
     // ESTADO#id#ubicacion#estado#provincia (la provincia para que cada operario vea solo las suyas)
@@ -63,7 +64,7 @@ public class Estaciones {
         Estacion ws = estaciones.get(id);
         // si estaba regando hay que parar el riego
         if (ws.getEstado() == EstadoWS.REGANDO) {
-            KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "PARAR#" + id);
+            KafkaCentral.orden(ws.getRegion(), id, "PARAR#" + id);
             Operaciones.paso(ws.getOperacion(), "PARAR enviado: fuga en la estacion mientras regaba");
             // avisar a quien pidio el riego. la operacion sigue abierta hasta que llegue el FIN
             // (si el engine se ha caido, lo manda al volver con lo que habia regado)
@@ -100,8 +101,9 @@ public class Estaciones {
         if (ws == null) return false;
         ws.setBloqueada(true);
         guardar(ws);
+        Auditoria.evento(null, "CENTRAL", "BLOQUEO", id);
         // el engine para el riego si estaba regando
-        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "BLOQUEAR#" + id);
+        KafkaCentral.orden(ws.getRegion(), id, "BLOQUEAR#" + id);
         if (ws.getEstado() == EstadoWS.REGANDO) Operaciones.paso(ws.getOperacion(), "BLOQUEAR enviado: la central bloquea la estacion");
         // si tiene fuga o esta desconectada se queda asi, al volver ya saldra fuera de servicio
         if (ws.getEstado() == EstadoWS.DISPONIBLE || ws.getEstado() == EstadoWS.REGANDO) {
@@ -115,7 +117,8 @@ public class Estaciones {
         if (ws == null) return false;
         ws.setBloqueada(false);
         guardar(ws);
-        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "ACTIVAR#" + id);
+        Auditoria.evento(null, "CENTRAL", "ACTIVACION", id);
+        KafkaCentral.orden(ws.getRegion(), id, "ACTIVAR#" + id);
         // si sigue la alerta de clima se queda fuera de servicio hasta que WM_W la cancele
         if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && ws.getAlertaClima() == null) {
             cambiarEstado(ws, EstadoWS.DISPONIBLE);
@@ -131,7 +134,7 @@ public class Estaciones {
         if (motivo.equals(ws.getAlertaClima())) return true; // ya la teniamos, WM_W la repite
         ws.setAlertaClima(motivo);
         Mensajes.alerta("Alerta de clima en " + id + " (" + motivo + ")");
-        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "CLIMA#" + id + "#ON#" + motivo);
+        KafkaCentral.orden(ws.getRegion(), id, "CLIMA#" + id + "#ON#" + motivo);
         if (ws.getEstado() == EstadoWS.DISPONIBLE) cambiarEstado(ws, EstadoWS.FUERA_DE_SERVICIO);
         return true;
     }
@@ -143,10 +146,37 @@ public class Estaciones {
         if (ws.getAlertaClima() == null) return true; // no tenia alerta
         ws.setAlertaClima(null);
         Mensajes.add("Fin de la alerta de clima en " + id);
-        KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "CLIMA#" + id + "#OFF");
+        KafkaCentral.orden(ws.getRegion(), id, "CLIMA#" + id + "#OFF");
         // vuelve a estar disponible salvo que la central tambien la haya bloqueado
         if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && !ws.isBloqueada()) cambiarEstado(ws, EstadoWS.DISPONIBLE);
         return true;
+    }
+
+    // revocar la clave de una ws (por si esta comprometida): se le avisa que pare y queda fuera de servicio
+    // hasta que su monitor se vuelva a autenticar con su token desde el menu
+    public static synchronized boolean revocar(String id) {
+        Estacion ws = estaciones.get(id);
+        if (ws == null) return false;
+        if (ws.getEstado() == EstadoWS.REGANDO) {
+            KafkaCentral.orden(ws.getRegion(), id, "PARAR#" + id); // todavia con su clave, luego ya no podria
+            Operaciones.paso(ws.getOperacion(), "PARAR enviado: la central revoca la clave de la estacion");
+        }
+        Claves.quitar(id);
+        ws.setRevocada(true);
+        Mensajes.alerta("CENTRAL revoca la clave de " + id + ": fuera de servicio hasta que se autentique otra vez");
+        Auditoria.evento(null, "CENTRAL", "CLAVE_REVOCADA", id);
+        if (ws.getEstado() == EstadoWS.DISPONIBLE || ws.getEstado() == EstadoWS.REGANDO) {
+            cambiarEstado(ws, EstadoWS.FUERA_DE_SERVICIO);
+        }
+        return true;
+    }
+
+    // se ha vuelto a autenticar: ya no esta revocada
+    public static synchronized void quitarRevocada(String id) {
+        Estacion ws = estaciones.get(id);
+        if (ws == null || !ws.isRevocada()) return;
+        ws.setRevocada(false);
+        if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && !ws.fueraDeServicio()) cambiarEstado(ws, EstadoWS.DISPONIBLE);
     }
 
     // una estacion concreta (null si no existe), para la api
@@ -192,13 +222,13 @@ public class Estaciones {
         if (ws == null) return null;
         // nadie le ha pedido regar (por ejemplo la reserva se cancelo porque tardo): que pare
         if (ws.getOperario() == null) {
-            KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "PARAR#" + id);
+            KafkaCentral.orden(ws.getRegion(), id, "PARAR#" + id);
             return null;
         }
 
         // si mientras tanto se ha averiado o bloqueado que pare
         if (ws.getEstado() != EstadoWS.DISPONIBLE) {
-            KafkaCentral.enviar(KafkaCentral.ordenes(ws.getRegion()), id, "PARAR#" + id);
+            KafkaCentral.orden(ws.getRegion(), id, "PARAR#" + id);
             Operaciones.paso(ws.getOperacion(), "PARAR enviado: la estacion ya no esta disponible");
             return ws.getOperario();
         }
