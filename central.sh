@@ -1,12 +1,13 @@
-#!/usr/bin/env bash
-# Menu de la central en la terminal. Manda las ordenes a la central (la de railway por defecto)
-# por la misma direccion que usan los botones del panel (/api/orden), asi se ve todo en el panel.
+# Menu de la central en la terminal. Manda las ordenes a la central por la misma direccion
+# que usan los botones del panel (/api/orden), asi se ve todo en el panel.
 #
 # Uso:
-#   ./central.sh                              -> central de railway
-#   PANEL=http://localhost:8080 ./central.sh  -> central local de docker compose
+#   ./central.sh                                         -> la central del .env (PANEL), si no la local
+#   PANEL=https://tu-central.up.railway.app ./central.sh -> otra central sin tocar el .env
 
-PANEL="${PANEL:-https://wmcentral-production-1fde.up.railway.app}"
+cd "$(dirname "$0")" || exit 1
+. ./cargar_env.sh                       # PANEL del .env, si hay
+PANEL="${PANEL:-http://localhost:8080}"
 echo "Usando la central de $PANEL"
 
 # mandar una orden: accion, estacion (o TODAS), provincia, segundos

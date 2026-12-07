@@ -5,3 +5,4 @@ target/
 ClientePrueba.java
 *.p12
 *.jks
+.env

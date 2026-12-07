@@ -78,6 +78,23 @@ public class KafkaCentral {
         System.out.println("[KAFKA] -> " + topic + ": " + mensaje);
     }
 
+    // orden para el engine de una ws, por el topic de su provincia.
+    // si la ws esta autenticada (tiene clave) va cifrada: id_ws#cifrado (el id en claro para saber que clave usar)
+    public static void orden(String region, String idWS, String mensaje) {
+        String clave = Claves.de(idWS);
+        String valor = mensaje;
+        if (clave != null) {
+            try {
+                valor = idWS + "#" + Cifrado.cifrar(mensaje, clave);
+            } catch (Exception e) {
+                Mensajes.alerta("No se puede cifrar la orden para " + idWS + ": " + e.getMessage());
+                return;
+            }
+        }
+        productor.send(new ProducerRecord<>(ordenes(region), idWS, valor));
+        System.out.println("[KAFKA] -> " + ordenes(region) + ": " + mensaje + (clave != null ? " (cifrado)" : ""));
+    }
+
     // topic de ordenes de una provincia
     public static String ordenes(String region) {
         return "wm.ordenes." + region;

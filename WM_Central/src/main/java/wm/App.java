@@ -2,6 +2,7 @@ package wm;
 
 import java.io.*;
 import java.net.*;
+import javax.net.ssl.SSLContext;
 
 public class App 
 {
@@ -72,7 +73,16 @@ public class App
         ServerSocket skServer = null;
 
         try {
-            skServer = new ServerSocket(puerto);
+            // release 2: si hay certificado el socket va por TLS y las ws se autentican con el token del registry
+            SSLContext ssl = Certificado.contexto();
+            if (ssl != null) {
+                skServer = ssl.getServerSocketFactory().createServerSocket(puerto);
+            } else {
+                skServer = new ServerSocket(puerto);
+            }
+            boolean conRegistry = ClienteRegistry.iniciar(ssl);
+            System.out.println("Sockets " + (ssl != null ? "con TLS" : "SIN cifrar (no hay certificado)")
+                    + (conRegistry ? ", autenticacion con token del registry" : ", sin registry (REGISTRO de la release 1)"));
         } catch (Exception e) {
             System.out.println("Error: " + e.toString());
             return; // sin ServerSocket no podemos aceptar conexiones

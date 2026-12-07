@@ -170,6 +170,9 @@ public class PanelWeb {
                         Mensajes.add("CENTRAL activa " + id);
                         Estaciones.activar(id);
                         break;
+                    case "revocar":
+                        Estaciones.revocar(id);
+                        break;
                     case "baja":
                         // solo se pueden dar de baja las desconectadas; con TODAS se saltan las demas
                         String motivo = Estaciones.darDeBaja(id);

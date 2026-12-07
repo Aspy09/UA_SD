@@ -10,10 +10,12 @@
 #   ./operario.sh todos fichero.txt 5        -> solo los 5 primeros
 #   ./operario.sh parar                      -> apagar los de segundo plano
 #
-# Para usar otro Kafka (ej. Railway):  KAFKA=host:puerto ./operario.sh FO-01
+# Para usar otro Kafka (ej. Railway): ponlo en el fichero .env (mira .env.ejemplo)
+# o en la linea de comandos:  KAFKA=host:puerto ./operario.sh FO-01
 
-KAFKA="${KAFKA:-kafka:19092}"
 cd "$(dirname "$0")" || exit 1          # docker compose se ejecuta en la raiz del repo
+. ./cargar_env.sh                       # KAFKA del .env, si hay
+KAFKA="${KAFKA:-kafka:19092}"
 FICHERO="WM_Central/src/main/resources/operarios.txt"
 
 # nombre del contenedor: FO-05 -> op-fo-05

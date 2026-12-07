@@ -16,6 +16,8 @@ import com.sun.net.httpserver.HttpServer;
 //   GET    /api/operarios                -> operarios dados de alta
 //   GET    /api/riegos                   -> ultimos riegos con sus pasos
 //   GET    /api/alertas                  -> ultimas alertas
+//   DELETE /api/estaciones/WS-14/clave   -> revocar la clave de cifrado de una ws
+//   GET    /api/auditoria                -> ultimos eventos de auditoria
 // todo devuelve json. va en el mismo servidor http que el panel
 public class ApiCentral {
 
@@ -24,6 +26,7 @@ public class ApiCentral {
         servidor.createContext("/api/operarios", ApiCentral::operarios);
         servidor.createContext("/api/riegos", ApiCentral::riegos);
         servidor.createContext("/api/alertas", ApiCentral::alertas);
+        servidor.createContext("/api/auditoria", ApiCentral::auditoria);
     }
 
     // /api/estaciones[/id[/clima]]
@@ -79,7 +82,17 @@ public class ApiCentral {
             else PanelWeb.responder(ex, 200, "application/json; charset=utf-8", "{\"resultado\":\"OK\"}");
             return;
         }
+        if (partes.length == 5 && partes[4].equals("clave") && metodo.equals("DELETE")) {
+            if (!Estaciones.revocar(id)) error(ex, 404, "No existe la estacion " + id);
+            else PanelWeb.responder(ex, 200, "application/json; charset=utf-8", "{\"resultado\":\"Clave revocada\"}");
+            return;
+        }
         error(ex, 404, "Ruta no encontrada");
+    }
+
+    private static void auditoria(HttpExchange ex) throws IOException {
+        if (preflight(ex) || !soloGet(ex)) return;
+        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", Auditoria.json());
     }
 
     private static void operarios(HttpExchange ex) throws IOException {
@@ -134,6 +147,8 @@ public class ApiCentral {
             + ",\"estado\":" + PanelWeb.texto(ws.getEstado().toString())
             + ",\"bloqueada\":" + ws.isBloqueada()
             + ",\"alertaClima\":" + PanelWeb.texto(ws.getAlertaClima())
+            + ",\"autenticada\":" + Claves.tiene(ws.getId())
+            + ",\"revocada\":" + ws.isRevocada()
             + ",\"caudal\":" + ws.getCaudal()
             + ",\"volumen\":" + ws.getVolumen()
             + ",\"operario\":" + PanelWeb.texto(ws.getOperario()) + "}";
