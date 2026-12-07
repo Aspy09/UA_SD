@@ -10,6 +10,36 @@ public class Riegos {
     public static void procesar(String topic, String mensaje) {
         String[] c = mensaje.split("#");
 
+        // mensaje cifrado de una ws: id_ws#cifrado (el id en claro para saber con que clave descifrar)
+        boolean cifrado = c.length == 2 && Estaciones.buscar(c[0]) != null;
+        if (cifrado) {
+            String clave = Claves.de(c[0]);
+            try {
+                if (clave != null) {
+                    mensaje = Cifrado.descifrar(c[1], clave);
+                } else {
+                    // sin clave: solo se acepta el final del riego que se corto al revocarla (telemetria y FIN)
+                    String antigua = Claves.revocada(c[0]);
+                    if (antigua == null) throw new IllegalStateException("la ws no tiene clave");
+                    mensaje = Cifrado.descifrar(c[1], antigua);
+                    if (mensaje.startsWith("FIN#")) Claves.olvidarRevocada(c[0]);
+                    else if (!mensaje.startsWith("RIEGO#")) throw new IllegalStateException("clave revocada");
+                }
+            } catch (Exception e) {
+                // clave distinta, revocada o mensaje cambiado por el camino: no se entiende
+                Mensajes.alerta("Imposible conectar con " + c[0] + ". Mensajes no comprensibles");
+                Auditoria.evento(null, c[0], "MENSAJE_NO_COMPRENSIBLE", topic + ": " + e.getMessage());
+                return;
+            }
+            c = mensaje.split("#");
+        } else if (ClienteRegistry.activo() && !topic.equals(KafkaCentral.ERRORES)
+                && (topic.equals(KafkaCentral.TELEMETRIA) || (c.length > 1 && Estaciones.buscar(c[1]) != null))) {
+            // con la seguridad activa todo lo que manda una ws tiene que venir cifrado (los operarios no cifran)
+            Mensajes.alerta("Mensaje sin cifrar de una estacion, se descarta: " + mensaje);
+            Auditoria.evento(null, c.length > 1 ? c[1] : "?", "MENSAJE_SIN_CIFRAR", topic);
+            return;
+        }
+
         // error de otro modulo: ERROR#quien#texto -> a las alertas del panel
         if (topic.equals(KafkaCentral.ERRORES)) {
             String[] e = mensaje.split("#", 3); // el texto puede llevar # dentro
@@ -87,9 +117,9 @@ public class Riegos {
         Operaciones.paso(op, idWS + " esta disponible, queda reservada");
 
         //3.decirle al engine que empiece, se autoriza cuando conteste INICIADO
-        String topic = KafkaCentral.ordenes(Estaciones.region(idWS));
-        KafkaCentral.enviar(topic, idWS, "INICIAR#" + idWS + "#" + origen + "#" + segundos);
-        Operaciones.paso(op, "INICIAR enviado por " + topic);
+        KafkaCentral.orden(Estaciones.region(idWS), idWS, "INICIAR#" + idWS + "#" + origen + "#" + segundos);
+        Operaciones.paso(op, "INICIAR enviado por " + KafkaCentral.ordenes(Estaciones.region(idWS))
+                + (Claves.tiene(idWS) ? " (cifrado)" : ""));
         notificar(origen, "INFO#" + origen + "#" + idWS + "#Esperando confirmacion de la estacion");
         Operaciones.paso(op, "INFO a " + origen + ": esperando confirmacion de la estacion");
     }
@@ -101,6 +131,7 @@ public class Riegos {
         Operaciones.paso(op, "INICIADO: " + idWS + " ha abierto la valvula");
         Mensajes.add(op + " " + idWS + " empieza a regar (" + origen + ")");
         notificar(origen, "AUTORIZADO#" + origen + "#" + idWS);
+        Auditoria.evento(null, origen, "RIEGO_AUTORIZADO", idWS + " (" + op + ")");
         Operaciones.paso(op, "AUTORIZADO enviado a " + origen);
     }
 
@@ -146,6 +177,7 @@ public class Riegos {
     }
 
     private static void denegar(String op, String origen, String idWS, String motivo) {
+        Auditoria.evento(null, origen, "RIEGO_DENEGADO", idWS + ": " + motivo);
         Mensajes.alerta(op + " Denegado " + idWS + " a " + origen + ": " + motivo);
         notificar(origen, "DENEGADO#" + origen + "#" + idWS + "#" + motivo);
         Operaciones.paso(op, "DENEGADO a " + origen + ": " + motivo);
