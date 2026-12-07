@@ -210,6 +210,11 @@ La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respue
 | GET | `/api/operarios` | Operarios dados de alta |
 | GET | `/api/riegos` | Últimos riegos con todos sus pasos |
 | GET | `/api/alertas` | Últimas alertas |
+| GET | `/api/mensajes` | Actividad reciente |
+| DELETE | `/api/estaciones/<id_ws>/clave` | Revocar la clave de una WS |
+| GET | `/api/auditoria?quien=&accion=&ip=&desde=&hasta=&texto=&limite=` | Consulta de la auditoría (ver sección 9) |
+
+Las consultas (GET) no necesitan autenticación.
 
 **Alerta de clima:** si la WS está libre pasa a `FUERA_DE_SERVICIO`. Si está regando, el riego termina con normalidad y después pasa a `FUERA_DE_SERVICIO`. Al cancelarse vuelve a `DISPONIBLE`, salvo que también esté bloqueada por la central. La CENTRAL avisa al Engine por `wm.ordenes.<PROVINCIA>`:
 
@@ -259,7 +264,13 @@ keytool -genkeypair -alias wm -keyalg RSA -keysize 2048 -validity 365 -storetype
 | `AUTENTICAR#<id_ws>#<token>#<ubicacion>#<provincia>` | `OK#<id_ws>#<clave_aes_base64>` | Token válido: registra la WS y le da una clave AES-256 **única para esa WS** |
 | | `KO#<id_ws>#NO_REGISTRADA` / `TOKEN_INCORRECTO` / `TOKEN_CADUCADO` / `REGISTRY_NO_RESPONDE` | Se deniega y queda en la auditoría |
 | `REGISTRO#...` (Release 1) | `KO#<id_ws>#USA_AUTENTICAR` | Con Registry configurado ya no se acepta |
+| `RECONECTAR#<id_ws>#<prueba>` | `OK#<id_ws>` | La WS ya estaba autenticada (se cayó la CENTRAL o se reinició el Monitor). `prueba` = el propio `id_ws` cifrado con su clave. No hace falta token ni Registry |
+| | `KO#<id_ws>#NO_AUTENTICADA` / `PRUEBA_INCORRECTA` | No tiene clave (revocada o nunca se autenticó) o la prueba no se descifra: tiene que registrarse y autenticarse otra vez |
 | `VIDA#<id_ws>` | `KO#<id_ws>#CLAVE_REVOCADA` | Si la CENTRAL le ha revocado la clave. El Monitor tiene que volver a mandar `AUTENTICAR` (desde su menú) |
+
+**Registrar y autenticar son dos pasos distintos.** Registrar = alta en el Registry (`POST /registro`), que guarda el hash del token y su caducidad. Autenticar = `AUTENTICAR` en la CENTRAL con ese token: aquí es donde se comprueba la caducidad. En el Monitor son dos opciones separadas del menú.
+
+**Las claves se guardan.** Generar y repartir una clave cuesta, así que no se pierden: la CENTRAL las guarda en la tabla `claves` de su BD (`id`, `clave`, `creada`) y el Monitor en su archivo de claves. Si la CENTRAL se cae, al volver las carga y la WS solo manda `RECONECTAR`. La clave dura hasta que se revoca a mano. Si el aparato muere (pierde su archivo de claves) es como una WS nueva: registrarse y autenticarse otra vez. El mensaje de vida (`VIDA`) no necesita volver a autenticarse.
 
 **Cifrado de Kafka (AES-256-GCM).** Todos los mensajes entre la CENTRAL y una WS autenticada van cifrados con su clave:
 ```
@@ -271,11 +282,17 @@ El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<P
 
 **Revocar claves.** Opción 6 del menú de la CENTRAL, acción `revocar` de `/api/orden` o `DELETE /api/estaciones/<id_ws>/clave`. La WS pasa a `FUERA_DE_SERVICIO` (si estaba regando, se le manda `PARAR`) hasta que se vuelve a autenticar y recibe una clave nueva.
 
-**Auditoría.** `auditoria.log` (una línea JSON por evento) y `GET /api/auditoria`:
+**Auditoría estructurada.** No es un log: cada evento es una fila de la tabla `auditoria` de la BD de la CENTRAL (`num`, `fecha`, `ip`, `quien`, `accion`, `detalle`), y se consulta con filtros:
 ```
-{"fecha":"2026-12-07 09:07:04","ip":"127.0.0.1","quien":"WS-14","accion":"AUTENTICACION_OK","detalle":"Parque del Retiro (MADRID)"}
+GET /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
+[{"fecha":"2026-12-07 11:45:01","ip":"192.168.1.85","quien":"WS-08","accion":"MENSAJE_INCORRECTO",
+  "detalle":"wm.solicitudes: \"RIEGO#WS-08#WS-08#diez\" (java.lang.NumberFormatException: For input string: \"diez\")"}]
 ```
-Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `MENSAJE_NO_COMPRENSIBLE`, `MENSAJE_SIN_CIFRAR`.
+Filtros (todos opcionales): `quien`, `accion`, `ip`, `desde` y `hasta` (`2026-12-07 09:00`), `texto` (busca en el detalle) y `limite` (100 por defecto, máximo 1000). El Front tiene los mismos filtros. `quien` es siempre la WS u operario al que le pasa (también cuando lo hace la CENTRAL o WM_W).
+
+Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `RECONEXION_OK`, `RECONEXION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `MENSAJE_INCORRECTO` (mal escrito), `MENSAJE_NO_COMPRENSIBLE` (no se descifra), `MENSAJE_SIN_CIFRAR`.
+
+**IP.** Se guarda siempre que se puede: la del socket del Monitor, la de quien llama a la API (o `X-Forwarded-For` detrás del proxy de Railway) y, en Kafka, la que manda cada módulo en la cabecera `ip` del mensaje (Engine y FO la ponen al producir).
 
 ## 10. Release 2: Front (Node.js) y despliegue local
 

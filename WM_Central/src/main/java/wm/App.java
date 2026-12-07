@@ -28,6 +28,7 @@ public class App
         try {
             BaseDatos.iniciar();
             Estaciones.cargarDesdeBD();
+            System.out.println("Claves de cifrado guardadas: " + Claves.cargar());
         } catch (Exception e) {
             System.out.println("Error al abrir la base de datos: " + e.toString());
             return;

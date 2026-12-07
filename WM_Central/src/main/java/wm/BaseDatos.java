@@ -43,6 +43,21 @@ public class BaseDatos {
             } catch (SQLException e) {
                 // ya existia
             }
+            // release 2: clave aes de cada ws autenticada. dura hasta que la central la revoca,
+            // asi si la central se reinicia la ws no se tiene que volver a autenticar
+            st.execute("CREATE TABLE IF NOT EXISTS claves ("
+                    + "id TEXT PRIMARY KEY, "
+                    + "clave TEXT NOT NULL, "
+                    + "creada TEXT NOT NULL)");
+            // release 2: auditoria estructurada, se puede consultar por ws, accion, ip o fechas
+            st.execute("CREATE TABLE IF NOT EXISTS auditoria ("
+                    + "num INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + "fecha TEXT NOT NULL, "     // 2026-12-07 09:07:04, asi se puede ordenar y filtrar por texto
+                    + "ip TEXT, "                 // null si no se sabe
+                    + "quien TEXT NOT NULL, "
+                    + "accion TEXT NOT NULL, "
+                    + "detalle TEXT)");
+            st.execute("CREATE INDEX IF NOT EXISTS auditoria_quien ON auditoria (quien, accion)");
         }
         cargarOperarios();
     }
@@ -127,6 +142,78 @@ public class BaseDatos {
                 return rs.next() ? rs.getString("region") : null;
             }
         }
+    }
+
+    // ---------- claves de cifrado ----------
+
+    public static synchronized void guardarClave(String id, String clave, String creada) throws SQLException {
+        String sql = "INSERT INTO claves (id, clave, creada) VALUES (?, ?, ?) "
+                + "ON CONFLICT(id) DO UPDATE SET clave = excluded.clave, creada = excluded.creada";
+        try (PreparedStatement ps = conexion.prepareStatement(sql)) {
+            ps.setString(1, id);
+            ps.setString(2, clave);
+            ps.setString(3, creada);
+            ps.executeUpdate();
+        }
+    }
+
+    public static synchronized void borrarClave(String id) throws SQLException {
+        try (PreparedStatement ps = conexion.prepareStatement("DELETE FROM claves WHERE id = ?")) {
+            ps.setString(1, id);
+            ps.executeUpdate();
+        }
+    }
+
+    // {id, clave} de todas, para cargarlas al arrancar
+    public static synchronized List<String[]> cargarClaves() throws SQLException {
+        List<String[]> lista = new ArrayList<>();
+        try (Statement st = conexion.createStatement();
+             ResultSet rs = st.executeQuery("SELECT id, clave FROM claves")) {
+            while (rs.next()) lista.add(new String[] { rs.getString(1), rs.getString(2) });
+        }
+        return lista;
+    }
+
+    // ---------- auditoria ----------
+
+    public static synchronized void guardarAuditoria(String fecha, String ip, String quien, String accion, String detalle)
+            throws SQLException {
+        try (PreparedStatement ps = conexion.prepareStatement(
+                "INSERT INTO auditoria (fecha, ip, quien, accion, detalle) VALUES (?, ?, ?, ?, ?)")) {
+            ps.setString(1, fecha);
+            ps.setString(2, ip);
+            ps.setString(3, quien);
+            ps.setString(4, accion);
+            ps.setString(5, detalle);
+            ps.executeUpdate();
+        }
+    }
+
+    // consulta con filtros (los que vengan null no se usan). devuelve {fecha, ip, quien, accion, detalle}
+    // ej. quien=WS-08 y accion=MENSAJE_INCORRECTO -> todos los mensajes mal escritos de la WS-08
+    public static synchronized List<String[]> consultarAuditoria(String quien, String accion, String ip,
+            String desde, String hasta, String texto, int limite) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT fecha, ip, quien, accion, detalle FROM auditoria WHERE 1 = 1");
+        List<String> valores = new ArrayList<>();
+        if (quien != null) { sql.append(" AND quien = ?"); valores.add(quien); }
+        if (accion != null) { sql.append(" AND accion = ?"); valores.add(accion); }
+        if (ip != null) { sql.append(" AND ip = ?"); valores.add(ip); }
+        if (desde != null) { sql.append(" AND fecha >= ?"); valores.add(desde); }
+        if (hasta != null) { sql.append(" AND fecha <= ?"); valores.add(hasta); }
+        if (texto != null) { sql.append(" AND detalle LIKE ?"); valores.add("%" + texto + "%"); }
+        sql.append(" ORDER BY num DESC LIMIT ?");
+        List<String[]> lista = new ArrayList<>();
+        try (PreparedStatement ps = conexion.prepareStatement(sql.toString())) {
+            // los valores van siempre con ? (nunca pegados al sql): asi no hay inyeccion sql
+            for (int i = 0; i < valores.size(); i++) ps.setString(i + 1, valores.get(i));
+            ps.setInt(valores.size() + 1, limite);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    lista.add(new String[] { rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5) });
+                }
+            }
+        }
+        return lista;
     }
 
     // para comprobar las peticiones de riego de los operarios

@@ -94,12 +94,44 @@ public class HiloCliente extends Thread {
         }
     }
 
+    // la central se ha caido y ha vuelto (o el monitor se ha reiniciado): la ws ya estaba autenticada y tiene su clave
+    // guardada, asi que no hace falta token ni registry. RECONECTAR#id#prueba, prueba = el id cifrado con su clave
+    // (solo la ws que tiene la clave buena puede hacerla)
+    private String reconectar(String[] campos) {
+        if (campos.length < 3) return "KO#FORMATO_INCORRECTO";
+        String id = campos[1];
+        if (idWS != null && !idWS.equals(id)) return "KO#" + id + "#ID_INCORRECTO";
+        String clave = Claves.de(id);
+        if (clave == null || Estaciones.buscar(id) == null) {
+            // no tiene clave (revocada, o nunca se autentico): tiene que registrarse y autenticarse otra vez
+            Auditoria.evento(ip, id, "RECONEXION_FALLIDA", "no tiene clave");
+            return "KO#" + id + "#NO_AUTENTICADA";
+        }
+        try {
+            if (!Cifrado.descifrar(campos[2], clave).equals(id)) throw new IllegalStateException("prueba distinta");
+        } catch (Exception e) {
+            Auditoria.evento(ip, id, "RECONEXION_FALLIDA", "prueba incorrecta");
+            Mensajes.alerta("Reconexion fallida de " + id + " desde " + ip + ": la prueba no se descifra con su clave");
+            return "KO#" + id + "#PRUEBA_INCORRECTA";
+        }
+        if (idWS == null) {
+            Estacion ws = Estaciones.buscar(id);
+            String respuesta = Estaciones.registrar(id, ws.getUbicacion(), ws.getRegion());
+            if (!respuesta.startsWith("OK#")) return respuesta;
+            idWS = id;
+        }
+        Auditoria.evento(ip, id, "RECONEXION_OK", "con la clave que ya tenia");
+        return "OK#" + id;
+    }
+
     // Decide que hacer con cada peticion y devuelve la respuesta para el Monitor
     private String procesar(String[] campos) {
         String codigo = campos[0];
 
         // release 2: AUTENTICAR#id#token#ubicacion#provincia -> OK#id#clave_aes o KO#id#motivo
         if (codigo.equals("AUTENTICAR")) return autenticar(campos);
+        // RECONECTAR#id#prueba -> OK#id (sigue con la clave que tenia) o KO#id#NO_AUTENTICADA
+        if (codigo.equals("RECONECTAR")) return reconectar(campos);
 
         // registro sin token de la release 1: solo si la central no tiene registry configurado
         if (codigo.equals("REGISTRO") && ClienteRegistry.activo()) {

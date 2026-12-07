@@ -171,7 +171,7 @@ public class PanelWeb {
                         Estaciones.activar(id);
                         break;
                     case "revocar":
-                        Estaciones.revocar(id);
+                        Estaciones.revocar(id, ApiCentral.ip(ex));
                         break;
                     case "baja":
                         // solo se pueden dar de baja las desconectadas; con TODAS se saltan las demas
