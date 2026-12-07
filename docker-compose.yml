@@ -76,7 +76,7 @@ services:
   clima:
     build: ./WM_W
     environment:
-      API_CENTRAL: ${API_CENTRAL:-http://central:8080}
+      API_CENTRAL: ${API_CENTRAL_CLIMA:-http://central:8080}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
       FICHERO_CLIMA: /app/datos/clima.txt
     volumes:
