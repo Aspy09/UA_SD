@@ -16,6 +16,7 @@ import com.sun.net.httpserver.HttpServer;
 //   GET    /api/operarios                -> operarios dados de alta
 //   GET    /api/riegos                   -> ultimos riegos con sus pasos
 //   GET    /api/alertas                  -> ultimas alertas
+//   GET    /api/mensajes                 -> ultimos mensajes de actividad normal
 //   DELETE /api/estaciones/WS-14/clave   -> revocar la clave de cifrado de una ws
 //   GET    /api/auditoria                -> ultimos eventos de auditoria
 // todo devuelve json. va en el mismo servidor http que el panel
@@ -26,6 +27,7 @@ public class ApiCentral {
         servidor.createContext("/api/operarios", ApiCentral::operarios);
         servidor.createContext("/api/riegos", ApiCentral::riegos);
         servidor.createContext("/api/alertas", ApiCentral::alertas);
+        servidor.createContext("/api/mensajes", ApiCentral::mensajes);
         servidor.createContext("/api/auditoria", ApiCentral::auditoria);
     }
 
@@ -88,6 +90,11 @@ public class ApiCentral {
             return;
         }
         error(ex, 404, "Ruta no encontrada");
+    }
+
+    private static void mensajes(HttpExchange ex) throws IOException {
+        if (preflight(ex) || !soloGet(ex)) return;
+        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", lista(Mensajes.ultimos()));
     }
 
     private static void auditoria(HttpExchange ex) throws IOException {
