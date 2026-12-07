@@ -43,6 +43,8 @@
   table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
   td, th { text-align:left; padding: 3px 5px; border-bottom: 1px solid #f0f3f1; }
   .vacio { color:#8a9590; font-style: italic; }
+  .filtros { display:flex; gap:6px; margin-bottom:6px; flex-wrap:wrap; }
+  .filtros input, .filtros select { font-size: 12px; padding: 3px 6px; flex:1; min-width: 90px; }
 </style>
 </head>
 <body>
@@ -68,6 +70,15 @@
       <h2>Operarios</h2>
       <div class="caja"><table id="operarios"></table></div>
       <h2>Auditoría</h2>
+      <div class="filtros">
+        <input id="fQuien" placeholder="WS u operario (WS-08)">
+        <select id="fAccion"><option value="">Todas las acciones</option>
+          <option>MENSAJE_INCORRECTO</option><option>MENSAJE_NO_COMPRENSIBLE</option><option>MENSAJE_SIN_CIFRAR</option>
+          <option>AUTENTICACION_OK</option><option>AUTENTICACION_FALLIDA</option><option>RECONEXION_OK</option><option>RECONEXION_FALLIDA</option>
+          <option>CLAVE_REVOCADA</option><option>RIEGO_AUTORIZADO</option><option>RIEGO_DENEGADO</option><option>CAMBIO_ESTADO</option>
+          <option>BLOQUEO</option><option>ACTIVACION</option><option>ALERTA_CLIMA</option><option>FIN_ALERTA_CLIMA</option></select>
+        <input id="fIp" placeholder="IP">
+      </div>
       <div class="caja" id="auditoria"></div>
     </aside>
   </div>
@@ -122,11 +133,20 @@
     $(id).innerHTML = textos.length ? textos.map(t => '<div>' + esc(t) + '</div>').join('') : '<div class="vacio">Nada todavía</div>';
   }
 
+  // la auditoria se consulta en la bd de la central con los filtros que se pongan (los vacios no filtran)
+  function filtrosAuditoria() {
+    const q = new URLSearchParams({ limite: 50 });
+    if ($('fQuien').value.trim()) q.set('quien', $('fQuien').value.trim().toUpperCase());
+    if ($('fAccion').value) q.set('accion', $('fAccion').value);
+    if ($('fIp').value.trim()) q.set('ip', $('fIp').value.trim());
+    return q.toString();
+  }
+
   async function actualizar() {
     try {
       const [estaciones, riegos, alertas, mensajes, operarios, auditoria] = await Promise.all([
         pedir('/api/estaciones'), pedir('/api/riegos'), pedir('/api/alertas'),
-        pedir('/api/mensajes'), pedir('/api/operarios'), pedir('/api/auditoria')]);
+        pedir('/api/mensajes'), pedir('/api/operarios'), pedir('/api/auditoria?' + filtrosAuditoria())]);
       pintarEstaciones(estaciones);
       $('riegos').innerHTML = riegos.length
         ? '<tr><th>Operación</th><th>WS</th><th>Pedido por</th><th>Volumen</th><th>Estado</th></tr>' + riegos.map(o =>
@@ -135,7 +155,7 @@
       pintarLista('alertas', alertas);
       pintarLista('mensajes', mensajes);
       $('operarios').innerHTML = operarios.map(o => '<tr><td><b>' + esc(o.id) + '</b></td><td>' + esc(o.nombre) + '</td><td>' + esc(o.region) + '</td></tr>').join('');
-      pintarLista('auditoria', auditoria.slice(0, 25).map(e => e.fecha.slice(11) + '  ' + e.quien + '  ' + e.accion + (e.ip ? '  (' + e.ip + ')' : '') + '  ' + (e.detalle || '')));
+      pintarLista('auditoria', auditoria.map(e => e.fecha.slice(11) + '  ' + e.quien + '  ' + e.accion + (e.ip ? '  (' + e.ip + ')' : '') + '  ' + (e.detalle || '')));
       $('error').style.display = 'none';
       $('estado').className = '';
       $('estado').textContent = 'Conectado a API_Central · ' + new Date().toLocaleTimeString();
@@ -149,6 +169,7 @@
   }
 
   $('provincia').addEventListener('change', actualizar);
+  ['fQuien', 'fAccion', 'fIp'].forEach(id => $(id).addEventListener('change', actualizar));
   actualizar();
   setInterval(actualizar, 2000); // cada 2 s
 </script>
