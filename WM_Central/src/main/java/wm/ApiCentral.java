@@ -74,8 +74,10 @@ public class ApiCentral {
             if (metodo.equals("PUT")) {
                 String motivo = PanelWeb.parametros(ex.getRequestURI().getRawQuery()).getOrDefault("motivo", "mal tiempo");
                 existe = Estaciones.alertaClima(id, motivo);
+                if (existe) Auditoria.evento(ip(ex), id, "ALERTA_CLIMA", "WM_W: " + motivo);
             } else if (metodo.equals("DELETE")) {
                 existe = Estaciones.finClima(id);
+                if (existe) Auditoria.evento(ip(ex), id, "FIN_ALERTA_CLIMA", "WM_W");
             } else {
                 error(ex, 405, "Usa PUT o DELETE");
                 return;
@@ -85,7 +87,7 @@ public class ApiCentral {
             return;
         }
         if (partes.length == 5 && partes[4].equals("clave") && metodo.equals("DELETE")) {
-            if (!Estaciones.revocar(id)) error(ex, 404, "No existe la estacion " + id);
+            if (!Estaciones.revocar(id, ip(ex))) error(ex, 404, "No existe la estacion " + id);
             else PanelWeb.responder(ex, 200, "application/json; charset=utf-8", "{\"resultado\":\"Clave revocada\"}");
             return;
         }
@@ -97,9 +99,24 @@ public class ApiCentral {
         PanelWeb.responder(ex, 200, "application/json; charset=utf-8", lista(Mensajes.ultimos()));
     }
 
+    // /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO&ip=...&desde=2026-12-07 09:00&hasta=...&texto=...&limite=100
     private static void auditoria(HttpExchange ex) throws IOException {
         if (preflight(ex) || !soloGet(ex)) return;
-        PanelWeb.responder(ex, 200, "application/json; charset=utf-8", Auditoria.json());
+        java.util.Map<String, String> p = PanelWeb.parametros(ex.getRequestURI().getRawQuery());
+        try {
+            int limite = Math.min(Integer.parseInt(p.getOrDefault("limite", "100")), 1000);
+            PanelWeb.responder(ex, 200, "application/json; charset=utf-8", Auditoria.json(p.get("quien"), p.get("accion"),
+                    p.get("ip"), p.get("desde"), p.get("hasta"), p.get("texto"), limite));
+        } catch (Exception e) {
+            error(ex, 400, "Consulta de auditoria no valida: " + e.getMessage());
+        }
+    }
+
+    // ip de quien hace la peticion http (WM_W, el front, postman...), para la auditoria
+    static String ip(HttpExchange ex) {
+        String reenviada = ex.getRequestHeaders().getFirst("X-Forwarded-For"); // en railway la pone su proxy
+        if (reenviada != null) return reenviada.split(",")[0].trim();
+        return ex.getRemoteAddress().getAddress().getHostAddress();
     }
 
     private static void operarios(HttpExchange ex) throws IOException {

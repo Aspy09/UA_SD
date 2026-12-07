@@ -101,7 +101,7 @@ public class Estaciones {
         if (ws == null) return false;
         ws.setBloqueada(true);
         guardar(ws);
-        Auditoria.evento(null, "CENTRAL", "BLOQUEO", id);
+        Auditoria.evento(null, id, "BLOQUEO", "la central la pone fuera de servicio");
         // el engine para el riego si estaba regando
         KafkaCentral.orden(ws.getRegion(), id, "BLOQUEAR#" + id);
         if (ws.getEstado() == EstadoWS.REGANDO) Operaciones.paso(ws.getOperacion(), "BLOQUEAR enviado: la central bloquea la estacion");
@@ -117,7 +117,7 @@ public class Estaciones {
         if (ws == null) return false;
         ws.setBloqueada(false);
         guardar(ws);
-        Auditoria.evento(null, "CENTRAL", "ACTIVACION", id);
+        Auditoria.evento(null, id, "ACTIVACION", "la central la vuelve a activar");
         KafkaCentral.orden(ws.getRegion(), id, "ACTIVAR#" + id);
         // si sigue la alerta de clima se queda fuera de servicio hasta que WM_W la cancele
         if (ws.getEstado() == EstadoWS.FUERA_DE_SERVICIO && ws.getAlertaClima() == null) {
@@ -154,7 +154,7 @@ public class Estaciones {
 
     // revocar la clave de una ws (por si esta comprometida): se le avisa que pare y queda fuera de servicio
     // hasta que su monitor se vuelva a autenticar con su token desde el menu
-    public static synchronized boolean revocar(String id) {
+    public static synchronized boolean revocar(String id, String ip) {
         Estacion ws = estaciones.get(id);
         if (ws == null) return false;
         if (ws.getEstado() == EstadoWS.REGANDO) {
@@ -164,7 +164,7 @@ public class Estaciones {
         Claves.quitar(id);
         ws.setRevocada(true);
         Mensajes.alerta("CENTRAL revoca la clave de " + id + ": fuera de servicio hasta que se autentique otra vez");
-        Auditoria.evento(null, "CENTRAL", "CLAVE_REVOCADA", id);
+        Auditoria.evento(ip, id, "CLAVE_REVOCADA", "revocada a mano desde la central");
         if (ws.getEstado() == EstadoWS.DISPONIBLE || ws.getEstado() == EstadoWS.REGANDO) {
             cambiarEstado(ws, EstadoWS.FUERA_DE_SERVICIO);
         }
