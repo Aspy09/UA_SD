@@ -19,8 +19,8 @@ public class ClienteRegistry {
 
     // si no hay REGISTRY_URL no hay autenticacion con token (modo release 1)
     public static boolean iniciar(SSLContext ssl) {
-        url = System.getenv("REGISTRY_URL");
-        clave = System.getenv("REGISTRY_CLAVE");
+        url = Certificado.variable("REGISTRY_URL");
+        clave = Certificado.variable("REGISTRY_CLAVE");
         if (url == null || clave == null || ssl == null) return false;
         // solo nos fiamos de nuestro propio certificado, asi que no hace falta que su nombre coincida
         // con el del servidor (en railway el registry se llama distinto que en local)
