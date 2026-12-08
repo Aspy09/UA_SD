@@ -55,6 +55,17 @@ services:
   monitor:
     build: ./WM_WS/WM_WS_M
     command: ["8001", "central:9000", "WS-01", "Parque Norte"]
+    environment:
+      # release 2: alta en el registry por https y tls con la central (sin el .env, como la release 1)
+      REGISTRY_URL: ${REGISTRY_URL:-}
+      REGISTRY_CLAVE: ${REGISTRY_CLAVE:-}
+      CERT_FILE: /certs/wm.crt   # solo la parte publica del certificado
+    volumes:
+      - ./certs:/certs:ro
+      - wm-credenciales:/app/datos   # token y clave de cada estacion: sobreviven a los reinicios
+    # menu del monitor con  ./estacion.sh menu WS-05 monitor
+    stdin_open: true
+    tty: true
     depends_on:
       - central
     profiles: ["interactivo"]
@@ -73,6 +84,21 @@ services:
   fo:
     build: ./WM_FO
     command: ["kafka:19092", "FO-01"]
+    stdin_open: true
+    tty: true
+    depends_on:
+      - central
+    profiles: ["interactivo"]
+  
+  # Oficina del clima (WM_W), con menu:  docker compose run --rm clima
+  clima:
+    build: ./WM_W
+    environment:
+      API_CENTRAL: ${API_CENTRAL_CLIMA:-http://central:8080}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+      FICHERO_CLIMA: /app/datos/clima.txt
+    volumes:
+      - ./WM_W/datos:/app/datos   # carpeta montada: clima.txt se edita desde fuera sin reiniciar
     stdin_open: true
     tty: true
     depends_on:
@@ -106,5 +132,6 @@ services:
     profiles: ["release2"]
 
 volumes:
+  wm-credenciales:
   central-datos:
   registry-datos:  

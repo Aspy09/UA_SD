@@ -81,20 +81,21 @@ public class ConsumidorOrdenes extends Thread {
             actual = consumidor;
             if (cerrando) return; // el cierre llego mientras se creaba
 
-            //2.suscribirse a las ordenes
-            consumidor.subscribe(List.of(KafkaEngine.ordenes(region)), new ConsumerRebalanceListener() {
+             //2.suscribirse a las ordenes y al latido de la central
+            consumidor.subscribe(List.of(KafkaEngine.ordenes(region), KafkaEngine.LATIDO), new ConsumerRebalanceListener() {
                 public void onPartitionsAssigned(Collection<TopicPartition> particiones) {
-                    // al arrancar el engine saltar al final para ignorar las ordenes antiguas.
-                    // Al relanzar NO: se sigue donde se quedo y no se pierden las de mientras tanto
-                    if (primeraVez) {
-                        consumidor.seekToEnd(particiones);
-                        for (TopicPartition p : particiones) {
+                    for (TopicPartition p : particiones) {
+                        // latido: siempre desde el final (uno viejo haria creer que la central esta viva)
+                        // ordenes: al arrancar desde el final; al relanzar, donde se quedo (no perder ninguna)
+                        if (p.topic().equals(KafkaEngine.LATIDO) || primeraVez) {
+                            consumidor.seekToEnd(List.of(p));
                             consumidor.position(p); // calcular la posicion ya (seekToEnd es perezoso)
                         }
                     }
                     // solo estamos listos si kafka nos ha dado particiones de verdad
                     if (!particiones.isEmpty()) {
                         System.out.println("[KAFKA] Listo para recibir ordenes de " + idWS);
+                        Estacion.vigilarCentral();
                         App.iniciarMenu();
                     }
                 }
@@ -105,16 +106,45 @@ public class ConsumidorOrdenes extends Thread {
             //3.pedir mensajes nuevos todo el rato (si no hay, espera 1 s)
             while (!cerrando) {
                 for (ConsumerRecord<String, String> m : consumidor.poll(Duration.ofSeconds(1))) {
-                    String[] c = m.value().split("#");
+                    if (m.topic().equals(KafkaEngine.LATIDO)) {
+                        Estacion.latidoCentral();
+                        continue;
+                    }
+                    
+                    String orden = m.value();
+                    String[] c = orden.split("#");
+
+                    // orden cifrada para nosotros: id_ws#cifrado. Si no se puede descifrar
+                    // (clave distinta o mensaje cambiado por el camino) no se entiende
+                    boolean cifrada = c.length == 2 && c[0].equals(idWS);
+                    if (cifrada) {
+                        try {
+                            String k = KafkaEngine.getClave();
+                            if (k == null) throw new IllegalStateException("sin clave");
+                            orden = Cifrado.descifrar(c[1], k);
+                        } catch (Exception e) {
+                            System.out.println(">> Mensajes con WM_Central no comprensibles");
+                            continue;
+                        }
+                        c = orden.split("#");
+                    }
+
                     // ORDEN#id_ws#... -> solo las nuestras o las de TODAS
+                    // (las cifradas de otras estaciones tambien se saltan aqui)
                     if (c.length < 2) continue;
                     if (!c[1].equals(idWS) && !c[1].equals("TODAS")) continue;
-                    System.out.println("[KAFKA] <- orden: " + m.value());
+
+                    // con clave todo tiene que venir cifrado: una orden en claro puede ser falsa
+                    if (!cifrada && KafkaEngine.getClave() != null) {
+                        System.out.println(">> Mensajes con WM_Central no comprensibles (orden sin cifrar: " + orden + ")");
+                        continue;
+                    }
+                    System.out.println("[KAFKA] <- orden: " + orden + (cifrada ? " (cifrada)" : ""));
                     // try dentro del for: una orden mal escrita no debe parar el hilo
                     try {
                         Estacion.procesarOrden(c);
                     } catch (Exception e) {
-                        System.out.println("[KAFKA] Orden incorrecta (" + m.value() + "): " + e);
+                        System.out.println("[KAFKA] Orden incorrecta (" + orden + "): " + e);
                     }
                 }
             }

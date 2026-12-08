@@ -1,0 +1,4 @@
+# estacion#ciudad,pais. Se relee cada 4 s: se puede cambiar sin reiniciar WM_W
+# OpenWeather gratis: 60 consultas/min, cada ciudad distinta son 15/min -> maximo 4 ciudades distintas
+WS-01#Alicante,ES
+WS-02#Alicante,ES

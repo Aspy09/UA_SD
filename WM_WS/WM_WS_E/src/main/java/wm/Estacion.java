@@ -8,6 +8,12 @@ public class Estacion {
     private static boolean bloqueada = false;
     private static boolean sinMonitor = false; // se ha perdido la conexion con el monitor: averiada
     private static Riego riegoActual = null; // null = no esta regando
+    private static String alertaClima = null; // motivo de la alerta de clima (lluvia, helada); null = sin alerta
+
+    // latido de la central, medido con el reloj de esta maquina (no con la hora de otra)
+    private static long ultimoLatido = 0;
+    private static boolean sinCentral = false;
+    private static boolean vigilando = false;
 
     public static synchronized void setId(String id) {
         idWS = id;
@@ -34,6 +40,17 @@ public class Estacion {
             case "ACTIVAR":
                 bloqueada = false;
                 System.out.println(">> Estacion ACTIVADA por CENTRAL");
+                break;
+            case "CLIMA": // CLIMA#id_ws#ON#motivo o CLIMA#id_ws#OFF (alerta de WM_W a traves de la central)
+                if (c[2].equals("ON")) {
+                    alertaClima = c.length > 3 ? c[3] : "mal tiempo";
+                    System.out.println(">> Alerta de clima (" + alertaClima + "): "
+                            + (riegoActual != null ? "el riego en curso termina y la estacion" : "la estacion")
+                            + " queda fuera de servicio");
+                } else {
+                    alertaClima = null;
+                    System.out.println(">> Fin de la alerta de clima: la estacion vuelve a estar operativa");
+                }
                 break;
             default:
                 System.out.println(">> Orden desconocida: " + c[0]);
@@ -102,12 +119,54 @@ public class Estacion {
         return true;
     }
 
+        // lo llama el consumidor con cada LATIDO de la central
+    public static synchronized void latidoCentral() {
+        ultimoLatido = System.currentTimeMillis();
+        if (sinCentral) {
+            sinCentral = false;
+            System.out.println(">> WM_Central disponible otra vez: se pueden pedir riegos");
+        }
+    }
+
+    // empieza a vigilar el latido una sola vez, cuando kafka ya nos ha dado los topics
+    public static synchronized void vigilarCentral() {
+        if (vigilando) return;
+        vigilando = true;
+        ultimoLatido = System.currentTimeMillis(); // 5 s de margen para que llegue el primero
+        Thread hilo = new Thread(() -> {
+            while (true) {
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                comprobarCentral();
+            }
+        });
+        hilo.setDaemon(true);
+        hilo.start();
+    }
+
+    // 5 s sin latido = la central (o kafka) no esta. El riego en curso sigue hasta acabar
+    private static synchronized void comprobarCentral() {
+        if (!sinCentral && System.currentTimeMillis() - ultimoLatido > 5000) {
+            sinCentral = true;
+            System.out.println(">> Imposible conectar con WM_Central: el riego en curso termina, no se admiten riegos nuevos");
+        }
+    }
+
+    public static synchronized boolean isSinCentral() {
+        return sinCentral;
+    }
+
     // Para la opcion -ver estado- del menu
     public static synchronized String descripcion() {
         String estado = (riegoActual != null) ? "REGANDO" : "EN REPOSO";
         return idWS + " -> " + estado
                 + (averia ? ", CON AVERIA" : "")
                 + (bloqueada ? ", BLOQUEADA" : "")
-                + (sinMonitor ? ", AVERIADA (sin monitor)" : "");
+                + (alertaClima != null ? ", ALERTA DE CLIMA (" + alertaClima + ")" : "")
+                + (sinMonitor ? ", AVERIADA (sin monitor)" : "")
+                + (sinCentral ? ", SIN CENTRAL" : "");
     }
 }

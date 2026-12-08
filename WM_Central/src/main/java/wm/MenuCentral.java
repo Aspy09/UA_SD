@@ -115,7 +115,7 @@ public class MenuCentral extends Thread {
                     if (motivo != null) System.out.println("No se puede dar de baja " + id + ": " + motivo);
                     break;
                 case "revocar":
-                    Estaciones.revocar(id); // fuera de servicio hasta que su monitor se autentique otra vez
+                    Estaciones.revocar(id, null); // fuera de servicio hasta que su monitor se autentique otra vez
                     break;
             }
         }

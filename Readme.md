@@ -113,6 +113,7 @@ Como **key** de cada mensaje se pone el ID de la WS (o del FO en `wm.notificacio
 | `wm.notificaciones` | CENTRAL → FO |
 | `wm.estaciones` | CENTRAL → FO (estado de todas las WS) |
 | `wm.errores` | Engines y FO → CENTRAL (sus errores, salen en las alertas del panel) |
+| `wm.latido` | CENTRAL → Engines y FO (un latido por segundo para saber si sigue viva) |
 
 **group.id:** CENTRAL usa `central`. Cada Engine usa su ID (`WS-01`) y cada FO el suyo (`FO-01`), para que **todos** reciban todos los mensajes del topic y cada uno filtre los que le tocan.
 
@@ -163,7 +164,10 @@ Como **key** de cada mensaje se pone el ID de la WS (o del FO en `wm.notificacio
 | Mensaje | Cuándo |
 |---|---|
 | `ERROR#<quien>#<texto>` | Un módulo tiene un problema: el Engine pierde su Monitor, el FO no puede leer su fichero o tiene una línea mal escrita, piden una estación o unos segundos no válidos... La CENTRAL lo muestra en **Alertas**. |
-
+### `wm.latido` (CENTRAL → Engines y FO)
+| Mensaje | Cuándo |
+|---|---|
+| `LATIDO#CENTRAL` | Cada segundo. Engines y FO lo leen siempre desde el final. Si pasan 5 s sin latido (medidos con su propio reloj, porque los de las máquinas no están sincronizados) dan la CENTRAL por caída. Kafka borra los latidos al minuto. |
 ### Trazabilidad
 Cada riego que llega a la CENTRAL recibe un número de operación (`OP-0001`, `OP-0002`...). La CENTRAL apunta con la hora cada paso de esa operación (solicitud, validación, `INICIAR`, `INICIADO`, telemetría, `FIN`, `RESUMEN` o `DENEGADO`) y el panel muestra la historia completa de cada riego.
 
@@ -177,7 +181,8 @@ Los operarios que existen están en `WM_Central/src/main/resources/operarios.txt
 - Si cae el **Monitor** durante un riego, el Engine corta el riego (`FIN#...#MONITOR`, la CENTRAL lo marca `CORTADA (MONITOR)` y el FO recibe su RESUMEN) y se queda averiado sin dejar regar hasta que el Monitor vuelva.
 - Si cae el **Engine** durante un riego, el Monitor avisa de la avería a la CENTRAL y esta manda `AVERIA` al FO. El Engine apunta cada segundo el riego en marcha en `datos/riego_<id>.txt` (en docker es el volumen `wm-riegos`); al volver encuentra el fichero y manda `FIN#...#CAIDA_ENGINE` con lo que se había regado, así el FO recibe su RESUMEN.
 - Si un **FO** se cierra durante un riego, el riego sigue. Al volver, Kafka le da los avisos desde donde lo dejó (su grupo guarda el offset), así que ve el resultado.
-- Si la **CENTRAL** no contesta a una petición en 25 s, el FO muestra `Imposible conectar con WM_Central`.
+- Si cae la **CENTRAL** (o no llega a Kafka), en unos 5 s el Engine, el Monitor y el FO muestran `Imposible conectar con WM_Central`. El riego en curso termina con normalidad (su `FIN` espera en Kafka hasta que vuelva la CENTRAL), pero no se admiten riegos nuevos ni desde la estación ni desde el FO. Cuando vuelve el latido, todos lo avisan y se puede regar otra vez; los Monitores se vuelven a registrar solos.
+- Si la **CENTRAL** está viva pero no contesta a una petición en 25 s, el FO muestra `Imposible conectar con WM_Central (no contesta)`.
 
 ## 6. Ejemplo completo: un riego pedido por un operario
 
@@ -210,6 +215,11 @@ La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respue
 | GET | `/api/operarios` | Operarios dados de alta |
 | GET | `/api/riegos` | Últimos riegos con todos sus pasos |
 | GET | `/api/alertas` | Últimas alertas |
+| GET | `/api/mensajes` | Actividad reciente |
+| DELETE | `/api/estaciones/<id_ws>/clave` | Revocar la clave de una WS |
+| GET | `/api/auditoria?quien=&accion=&ip=&desde=&hasta=&texto=&limite=` | Consulta de la auditoría (ver sección 9) |
+
+Las consultas (GET) no necesitan autenticación.
 
 **Alerta de clima:** si la WS está libre pasa a `FUERA_DE_SERVICIO`. Si está regando, el riego termina con normalidad y después pasa a `FUERA_DE_SERVICIO`. Al cancelarse vuelve a `DISPONIBLE`, salvo que también esté bloqueada por la central. La CENTRAL avisa al Engine por `wm.ordenes.<PROVINCIA>`:
 
@@ -259,7 +269,13 @@ keytool -genkeypair -alias wm -keyalg RSA -keysize 2048 -validity 365 -storetype
 | `AUTENTICAR#<id_ws>#<token>#<ubicacion>#<provincia>` | `OK#<id_ws>#<clave_aes_base64>` | Token válido: registra la WS y le da una clave AES-256 **única para esa WS** |
 | | `KO#<id_ws>#NO_REGISTRADA` / `TOKEN_INCORRECTO` / `TOKEN_CADUCADO` / `REGISTRY_NO_RESPONDE` | Se deniega y queda en la auditoría |
 | `REGISTRO#...` (Release 1) | `KO#<id_ws>#USA_AUTENTICAR` | Con Registry configurado ya no se acepta |
+| `RECONECTAR#<id_ws>#<prueba>` | `OK#<id_ws>` | La WS ya estaba autenticada (se cayó la CENTRAL o se reinició el Monitor). `prueba` = el propio `id_ws` cifrado con su clave. No hace falta token ni Registry |
+| | `KO#<id_ws>#NO_AUTENTICADA` / `PRUEBA_INCORRECTA` | No tiene clave (revocada o nunca se autenticó) o la prueba no se descifra: tiene que registrarse y autenticarse otra vez |
 | `VIDA#<id_ws>` | `KO#<id_ws>#CLAVE_REVOCADA` | Si la CENTRAL le ha revocado la clave. El Monitor tiene que volver a mandar `AUTENTICAR` (desde su menú) |
+
+**Registrar y autenticar son dos pasos distintos.** Registrar = alta en el Registry (`POST /registro`), que guarda el hash del token y su caducidad. Autenticar = `AUTENTICAR` en la CENTRAL con ese token: aquí es donde se comprueba la caducidad. En el Monitor son dos opciones separadas del menú.
+
+**Las claves se guardan.** Generar y repartir una clave cuesta, así que no se pierden: la CENTRAL las guarda en la tabla `claves` de su BD (`id`, `clave`, `creada`) y el Monitor en su archivo de claves. Si la CENTRAL se cae, al volver las carga y la WS solo manda `RECONECTAR`. La clave dura hasta que se revoca a mano. Si el aparato muere (pierde su archivo de claves) es como una WS nueva: registrarse y autenticarse otra vez. El mensaje de vida (`VIDA`) no necesita volver a autenticarse.
 
 **Cifrado de Kafka (AES-256-GCM).** Todos los mensajes entre la CENTRAL y una WS autenticada van cifrados con su clave:
 ```
@@ -271,11 +287,17 @@ El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<P
 
 **Revocar claves.** Opción 6 del menú de la CENTRAL, acción `revocar` de `/api/orden` o `DELETE /api/estaciones/<id_ws>/clave`. La WS pasa a `FUERA_DE_SERVICIO` (si estaba regando, se le manda `PARAR`) hasta que se vuelve a autenticar y recibe una clave nueva.
 
-**Auditoría.** `auditoria.log` (una línea JSON por evento) y `GET /api/auditoria`:
+**Auditoría estructurada.** No es un log: cada evento es una fila de la tabla `auditoria` de la BD de la CENTRAL (`num`, `fecha`, `ip`, `quien`, `accion`, `detalle`), y se consulta con filtros:
 ```
-{"fecha":"2026-12-07 09:07:04","ip":"127.0.0.1","quien":"WS-14","accion":"AUTENTICACION_OK","detalle":"Parque del Retiro (MADRID)"}
+GET /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
+[{"fecha":"2026-12-07 11:45:01","ip":"192.168.1.85","quien":"WS-08","accion":"MENSAJE_INCORRECTO",
+  "detalle":"wm.solicitudes: \"RIEGO#WS-08#WS-08#diez\" (java.lang.NumberFormatException: For input string: \"diez\")"}]
 ```
-Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `MENSAJE_NO_COMPRENSIBLE`, `MENSAJE_SIN_CIFRAR`.
+Filtros (todos opcionales): `quien`, `accion`, `ip`, `desde` y `hasta` (`2026-12-07 09:00`), `texto` (busca en el detalle) y `limite` (100 por defecto, máximo 1000). El Front tiene los mismos filtros. `quien` es siempre la WS u operario al que le pasa (también cuando lo hace la CENTRAL o WM_W).
+
+Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `RECONEXION_OK`, `RECONEXION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `MENSAJE_INCORRECTO` (mal escrito), `MENSAJE_NO_COMPRENSIBLE` (no se descifra), `MENSAJE_SIN_CIFRAR`.
+
+**IP.** Se guarda siempre que se puede: la del socket del Monitor, la de quien llama a la API (o `X-Forwarded-For` detrás del proxy de Railway) y, en Kafka, la que manda cada módulo en la cabecera `ip` del mensaje (Engine y FO la ponen al producir).
 
 ## 10. Release 2: Front (Node.js) y despliegue local
 

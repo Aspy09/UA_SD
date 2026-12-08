@@ -1,11 +1,13 @@
 package wm;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Properties;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.errors.WakeupException;
@@ -47,10 +49,16 @@ public class ConsumidorKafka extends Thread {
                 for (ConsumerRecord<String, String> m : mensajes) {
                     System.out.println("[KAFKA] <- " + m.topic() + ": " + m.value());
                     // try dentro del for para que un mensaje mal escrito no pare el hilo
+                    // los modulos ponen su ip en la cabecera "ip" del mensaje (si no la ponen, null)
+                    Header cabecera = m.headers().lastHeader("ip");
+                    String ip = cabecera == null ? null : new String(cabecera.value(), StandardCharsets.UTF_8);
                     try {
-                        Riegos.procesar(m.topic(), m.value());
+                        Riegos.procesar(m.topic(), m.value(), ip, m.key());
                     } catch (Exception e) {
                         System.out.println("[KAFKA] Mensaje incorrecto (" + m.value() + "): " + e.toString());
+                        // queda en la auditoria para poder consultar despues quien mando mensajes mal escritos
+                        String quien = m.key() != null ? m.key() : m.value().split("#")[0];
+                        Auditoria.evento(ip, quien, "MENSAJE_INCORRECTO", m.topic() + ": \"" + m.value() + "\" (" + e + ")");
                     }
                 }
             }

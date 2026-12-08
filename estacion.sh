@@ -10,6 +10,7 @@
 #   ./estacion.sh todas 10         -> solo las 10 primeras
 #   ./estacion.sh menu WS-05       -> abrir el menu de una que esta en segundo plano
 #                                     (opcion 5 del menu para salir, la estacion sigue funcionando)
+#   ./estacion.sh menu WS-05 monitor -> menu del monitor: alta/baja en el registry y autenticarse
 #   ./estacion.sh parar            -> apagar todas
 #   ./estacion.sh estado           -> ver que monitores y engines estan en marcha
 #
@@ -71,27 +72,28 @@ lanzar_engine() {
         engine "$KAFKA" "mon-$(nombre "$1"):8001" < /dev/null > /dev/null
 }
 
-# escribir una linea en el teclado del engine: se mete directamente en la entrada de java (proceso 1)
-escribir() { printf '%s\n' "$2" | docker exec -i "eng-$(nombre "$1")" sh -c 'cat > /proc/1/fd/0'; }
+# escribir una linea en el teclado del engine (o del monitor con $3=mon): se mete directamente en la entrada de java (proceso 1)
+escribir() { printf '%s\n' "$2" | docker exec -i "${3:-eng}-$(nombre "$1")" sh -c 'cat > /proc/1/fd/0'; }
 
 # usar el menu del engine de una estacion que ya esta en marcha
 # (sin docker attach: al desconectarse docker le cierra la entrada al engine y la siguiente vez el menu ya no va)
 abrir_menu() {
+    P="${2:-eng}"   # eng = menu del engine, mon = menu del monitor
     echo "Menu de $1 (opcion 5 para salir, la estacion sigue funcionando)"
     FIN=""
     trap 'FIN=1' USR1
 
     # lo que escribe el engine sale por pantalla; cuando dice que se sale del menu, se avisa al script
-    docker logs -f --tail 0 "eng-$(nombre "$1")" 2>&1 | tee /dev/tty | { grep -q "Has salido del menu" && kill -USR1 $$; } &
+    docker logs -f --tail 0 "$P-$(nombre "$1")" 2>&1 | tee /dev/tty | { grep -q "Has salido del menu" && kill -USR1 $$; } &
     sleep 1
-    escribir "$1" ""   # Enter para que muestre el menu
+    escribir "$1" "" "$P"   # Enter para que muestre el menu
 
     # lo que escribes tu le llega al engine
-    while [ -z "$FIN" ] && engine_en_marcha "$1"; do
-        if IFS= read -r -t 1 LINEA; then escribir "$1" "$LINEA"; fi
+    while [ -z "$FIN" ] && [ -n "$(docker ps -q --filter "name=^$P-$(nombre "$1")$")" ]; do
+        if IFS= read -r -t 1 LINEA; then escribir "$1" "$LINEA" "$P"; fi
     done
     # parar el docker logs de esta estacion
-    pkill -f "docker logs -f --tail 0 eng-$(nombre "$1")" 2>/dev/null
+    pkill -f "docker logs -f --tail 0 $P-$(nombre "$1")" 2>/dev/null
     trap - USR1
     echo
 }
@@ -126,8 +128,13 @@ case "$1" in
 
     # ---------- engancharse al menu de una que ya esta en marcha ----------
     menu)
-        [ -z "$2" ] && { echo "Uso: ./estacion.sh menu WS-05"; exit 1; }
+        [ -z "$2" ] && { echo "Uso: ./estacion.sh menu WS-05 [monitor]"; exit 1; }
         en_marcha "$2" || { echo "$2 no esta en marcha. Lanzala con: ./estacion.sh todas  (o ./estacion.sh $2)"; exit 1; }
+        # menu del monitor: alta/baja en el registry y autenticarse en la central
+        if [ "$3" = "monitor" ]; then
+            abrir_menu "$2" mon
+            exit 0
+        fi
         # si su engine se ha caido, volver a arrancarlo antes de abrir el menu
         if ! engine_en_marcha "$2"; then
             lanzar_engine "$2"
@@ -200,7 +207,7 @@ case "$1" in
 
     # ---------- una estacion con su menu en esta terminal ----------
     "")
-        echo "Uso: ./estacion.sh WS-05 | todas [n] | menu WS-05 | parar | estado | kill|stop WS-05 monitor|engine | levantar WS-05"
+        echo "Uso: ./estacion.sh WS-05 | todas [n] | menu WS-05 [monitor] | parar | estado | kill|stop WS-05 monitor|engine | levantar WS-05"
         exit 1
         ;;
     *)

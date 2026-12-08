@@ -27,6 +27,30 @@ public class App {
     // id_ws -> "ubicacion: ESTADO", ordenado por id y seguro entre hilos
     private static final Map<String, String> estaciones = new ConcurrentSkipListMap<>();
 
+    // latido de la central, medido con el reloj de esta maquina
+    private static long ultimoLatido = 0;
+    private static boolean sinCentral = false;
+
+    // lo llama el consumidor con cada LATIDO de la central
+    static synchronized void latidoCentral() {
+        ultimoLatido = System.currentTimeMillis();
+        if (sinCentral) {
+            sinCentral = false;
+            System.out.println(">> WM_Central disponible otra vez: ya se pueden pedir riegos");
+        }
+    }
+
+    // la llama el vigilante: 5 s sin latido = la central (o kafka) no esta
+    private static synchronized void comprobarCentral() {
+        if (!sinCentral && System.currentTimeMillis() - ultimoLatido > 5000) {
+            sinCentral = true;
+            System.out.println(">> Imposible conectar con WM_Central: no se pueden pedir riegos");
+        }
+    }
+
+    private static synchronized boolean isSinCentral() {
+        return sinCentral;
+    }
 
     // Modo fichero: una peticion por linea (WS-01#60). Lanza una, espera a que acabe y4s
     static void lanzarFichero(String ruta) {
@@ -129,6 +153,8 @@ public class App {
 
         // si la central se calla mas de 25 s con una peticion en marcha, avisar (25 s porque
         // la central tarda hasta 20 s en cancelar una reserva que la estacion no confirma)
+        ultimoLatido = System.currentTimeMillis(); // 5 s de margen para que llegue el primer latido
+
         Thread vigilante = new Thread(() -> {
             while (true) {
                 try {
@@ -142,6 +168,7 @@ public class App {
                         System.out.println("[" + p.getKey() + "] Imposible conectar con WM_Central (no contesta)");
                     }
                 }
+                comprobarCentral();
             }
         });
         vigilante.setDaemon(true);
@@ -198,6 +225,10 @@ public class App {
 
     // valida y envia
     static boolean pedirRiego(String idWS, String textoSegundos) {
+        if (isSinCentral()) {
+            System.out.println("Imposible conectar con WM_Central: riego a " + idWS + " no enviado");
+            return false;
+        }
         if (idWS.isEmpty() || idWS.contains("#")) {
             System.out.println("Estacion no valida: '" + idWS + "'");
             KafkaFO.error(idFO, "estacion no valida '" + idWS + "'");

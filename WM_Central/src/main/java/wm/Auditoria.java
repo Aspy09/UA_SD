@@ -1,45 +1,43 @@
 package wm;
 
-import java.io.FileWriter;
-import java.io.IOException;
-import java.io.PrintWriter;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.LinkedList;
 import java.util.List;
 
-// registro de auditoria: una linea json por evento en auditoria.log (en /data en railway, que es un volumen)
-//   {"fecha":"2026-12-07 10:15:02","ip":"83.45.1.2","quien":"WS-14","accion":"AUTENTICACION_OK","detalle":"..."}
-// las ultimas 100 tambien en memoria para la api
+// auditoria estructurada (quien = la ws o el operario al que le pasa): cada evento es una fila de la tabla auditoria de la bd (fecha, ip, quien, accion, detalle)
+// asi se puede consultar, ej. "mensajes mal escritos de la WS-08": /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
+// acciones: AUTENTICACION_OK, AUTENTICACION_FALLIDA, RECONEXION_OK, CAMBIO_ESTADO, RIEGO_AUTORIZADO, RIEGO_DENEGADO,
+//           BLOQUEO, ACTIVACION, CLAVE_REVOCADA, ALERTA_CLIMA, FIN_ALERTA_CLIMA, MENSAJE_INCORRECTO,
+//           MENSAJE_NO_COMPRENSIBLE, MENSAJE_SIN_CIFRAR
 public class Auditoria {
-    private static final String ARCHIVO = "auditoria.log";
     private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final LinkedList<String> ultimas = new LinkedList<>();
 
-    // ip: desde donde (null si llega por kafka y no la sabemos)
-    public static synchronized void evento(String ip, String quien, String accion, String detalle) {
-        String linea = "{\"fecha\":" + PanelWeb.texto(LocalDateTime.now().format(FECHA))
-                + ",\"ip\":" + PanelWeb.texto(ip)
-                + ",\"quien\":" + PanelWeb.texto(quien)
-                + ",\"accion\":" + PanelWeb.texto(accion)
-                + ",\"detalle\":" + PanelWeb.texto(detalle) + "}";
-        ultimas.addFirst(linea);
-        if (ultimas.size() > 100) ultimas.removeLast();
-        // true = añadir al final del archivo sin borrar lo anterior
-        try (PrintWriter out = new PrintWriter(new FileWriter(ARCHIVO, true))) {
-            out.println(linea);
-        } catch (IOException e) {
-            System.out.println("No se puede escribir la auditoria: " + e.getMessage());
+    // ip: desde donde (la del socket, la de la peticion http o la que manda el modulo en kafka). null si no se sabe
+    public static void evento(String ip, String quien, String accion, String detalle) {
+        String fecha = LocalDateTime.now().format(FECHA);
+        try {
+            BaseDatos.guardarAuditoria(fecha, ip, quien == null ? "?" : quien, accion, detalle);
+        } catch (Exception e) {
+            // si la bd falla que por lo menos salga por la terminal
+            System.out.println("[AUDITORIA] " + fecha + " " + ip + " " + quien + " " + accion + " " + detalle
+                    + " (no se pudo guardar: " + e.getMessage() + ")");
         }
     }
 
-    // json de las ultimas (la mas nueva primero)
-    public static synchronized String json() {
-        return "[" + String.join(",", new ArrayList<>(ultimas)) + "]";
-    }
-
-    public static synchronized List<String> lineas() {
-        return new ArrayList<>(ultimas);
+    // json con los eventos que cumplen los filtros (los null no filtran), el mas nuevo primero
+    public static String json(String quien, String accion, String ip, String desde, String hasta, String texto, int limite)
+            throws Exception {
+        List<String[]> filas = BaseDatos.consultarAuditoria(quien, accion, ip, desde, hasta, texto, limite);
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < filas.size(); i++) {
+            String[] f = filas.get(i);
+            if (i > 0) json.append(",");
+            json.append("{\"fecha\":").append(PanelWeb.texto(f[0]))
+                .append(",\"ip\":").append(PanelWeb.texto(f[1]))
+                .append(",\"quien\":").append(PanelWeb.texto(f[2]))
+                .append(",\"accion\":").append(PanelWeb.texto(f[3]))
+                .append(",\"detalle\":").append(PanelWeb.texto(f[4])).append("}");
+        }
+        return json.append("]").toString();
     }
 }
