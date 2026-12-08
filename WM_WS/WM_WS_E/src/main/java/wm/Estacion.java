@@ -8,6 +8,7 @@ public class Estacion {
     private static boolean bloqueada = false;
     private static boolean sinMonitor = false; // se ha perdido la conexion con el monitor: averiada
     private static Riego riegoActual = null; // null = no esta regando
+    private static String alertaClima = null; // motivo de la alerta de clima (lluvia, helada); null = sin alerta
 
     // latido de la central, medido con el reloj de esta maquina (no con la hora de otra)
     private static long ultimoLatido = 0;
@@ -39,6 +40,17 @@ public class Estacion {
             case "ACTIVAR":
                 bloqueada = false;
                 System.out.println(">> Estacion ACTIVADA por CENTRAL");
+                break;
+            case "CLIMA": // CLIMA#id_ws#ON#motivo o CLIMA#id_ws#OFF (alerta de WM_W a traves de la central)
+                if (c[2].equals("ON")) {
+                    alertaClima = c.length > 3 ? c[3] : "mal tiempo";
+                    System.out.println(">> Alerta de clima (" + alertaClima + "): "
+                            + (riegoActual != null ? "el riego en curso termina y la estacion" : "la estacion")
+                            + " queda fuera de servicio");
+                } else {
+                    alertaClima = null;
+                    System.out.println(">> Fin de la alerta de clima: la estacion vuelve a estar operativa");
+                }
                 break;
             default:
                 System.out.println(">> Orden desconocida: " + c[0]);
@@ -153,6 +165,7 @@ public class Estacion {
         return idWS + " -> " + estado
                 + (averia ? ", CON AVERIA" : "")
                 + (bloqueada ? ", BLOQUEADA" : "")
+                + (alertaClima != null ? ", ALERTA DE CLIMA (" + alertaClima + ")" : "")
                 + (sinMonitor ? ", AVERIADA (sin monitor)" : "")
                 + (sinCentral ? ", SIN CENTRAL" : "");
     }

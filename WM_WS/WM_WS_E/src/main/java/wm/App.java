@@ -37,8 +37,9 @@ public class App {
                 System.out.println("El Monitor rechazo la conexion: " + respuesta);
                 return;
             }
-            String[] datos = respuesta.split("#");          // ID#id#ubicacion#provincia
+            String[] datos = respuesta.split("#");          // ID#id#ubicacion#provincia[#clave]
             idWS = datos[1];
+            ponerClave(datos.length >= 5 ? datos[4] : null);
             String region = datos.length >= 4 ? datos[3] : "ALICANTE"; // provincia de la estacion
             Estacion.setId(idWS);
 
@@ -53,6 +54,11 @@ public class App {
             while ((mensaje = protocolo.recibirTrama()) != null) {
                 if (mensaje.startsWith("SALUD#")) {
                     protocolo.enviarTrama((Estacion.hayAveria() ? "KO#" : "OK#") + idWS);
+                } else if (mensaje.startsWith("CLAVE#")) {
+                    // CLAVE#id#clave: el monitor se ha autenticado otra vez. CLAVE#id#: la central la ha revocado
+                    String[] c = mensaje.split("#");
+                    ponerClave(c.length >= 3 ? c[2] : null);
+                    protocolo.enviarTrama("OK#" + idWS);
                 }
             }
             System.out.println("El Monitor cerro la conexion");
@@ -64,6 +70,17 @@ public class App {
             Estacion.setSinMonitor(true);
             avisarErrorMonitor("no puedo conectar con el monitor (" + e.getMessage() + ")");
         }
+    }
+
+    // clave de cifrado que nos pasa el monitor (null = no hay)
+    private static void ponerClave(String clave) {
+        if (clave != null && clave.isEmpty()) clave = null;
+        if (clave != null && !clave.equals(KafkaEngine.getClave())) {
+            System.out.println(">> Clave de cifrado recibida: los mensajes con WM_Central van cifrados");
+        } else if (clave == null && KafkaEngine.getClave() != null) {
+            System.out.println(">> Sin clave de cifrado (revocada): hay que autenticarse otra vez desde el monitor");
+        }
+        KafkaEngine.setClave(clave);
     }
 
     // avisar a la central (solo si ya sabemos quien somos y una vez hasta que se reconecte)

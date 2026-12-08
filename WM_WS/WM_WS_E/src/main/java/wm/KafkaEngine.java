@@ -24,6 +24,18 @@ public class KafkaEngine {
     private static String broker;
     private static KafkaProducer<String, String> productor;
 
+    // clave AES de esta estacion: la da la central al monitor al autenticarse y el monitor nos la pasa.
+    // null = sin clave (release 1 o revocada): los mensajes van sin cifrar
+    private static volatile String clave = null;
+
+    public static void setClave(String nueva) {
+        clave = nueva;
+    }
+
+    public static String getClave() {
+        return clave;
+    }
+
     public static void iniciar(String brokerKafka) {
         broker = brokerKafka;
 
@@ -37,10 +49,21 @@ public class KafkaEngine {
         productor = new KafkaProducer<>(props);
     }
 
-    // key = id de la estacion, asi todos sus mensajes llegan en orden
+    // key = id de la estacion, asi todos sus mensajes llegan en orden.
+    // con clave, el mensaje va cifrado: id_ws#cifrado (el id en claro para que la central sepa que clave usar)
     public static void enviar(String topic, String idWS, String mensaje) {
-        productor.send(new ProducerRecord<>(topic, idWS, mensaje));
-        System.out.println("[KAFKA] -> " + topic + ": " + mensaje);
+        String k = clave;
+        String valor = mensaje;
+        if (k != null) {
+            try {
+                valor = idWS + "#" + Cifrado.cifrar(mensaje, k);
+            } catch (Exception e) {
+                System.out.println("[KAFKA] No se pudo cifrar " + mensaje + ": " + e.getMessage());
+                return;
+            }
+        }
+        productor.send(new ProducerRecord<>(topic, idWS, valor));
+        System.out.println("[KAFKA] -> " + topic + ": " + mensaje + (k != null ? " (cifrado)" : ""));
     }
         // mandar un error a la central para que lo vea en sus alertas: ERROR#quien#texto
     public static void error(String idWS, String texto) {

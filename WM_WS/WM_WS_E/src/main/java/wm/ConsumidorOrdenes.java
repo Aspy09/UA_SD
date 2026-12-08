@@ -111,16 +111,40 @@ public class ConsumidorOrdenes extends Thread {
                         continue;
                     }
                     
-                    String[] c = m.value().split("#");
+                    String orden = m.value();
+                    String[] c = orden.split("#");
+
+                    // orden cifrada para nosotros: id_ws#cifrado. Si no se puede descifrar
+                    // (clave distinta o mensaje cambiado por el camino) no se entiende
+                    boolean cifrada = c.length == 2 && c[0].equals(idWS);
+                    if (cifrada) {
+                        try {
+                            String k = KafkaEngine.getClave();
+                            if (k == null) throw new IllegalStateException("sin clave");
+                            orden = Cifrado.descifrar(c[1], k);
+                        } catch (Exception e) {
+                            System.out.println(">> Mensajes con WM_Central no comprensibles");
+                            continue;
+                        }
+                        c = orden.split("#");
+                    }
+
                     // ORDEN#id_ws#... -> solo las nuestras o las de TODAS
+                    // (las cifradas de otras estaciones tambien se saltan aqui)
                     if (c.length < 2) continue;
                     if (!c[1].equals(idWS) && !c[1].equals("TODAS")) continue;
-                    System.out.println("[KAFKA] <- orden: " + m.value());
+
+                    // con clave todo tiene que venir cifrado: una orden en claro puede ser falsa
+                    if (!cifrada && KafkaEngine.getClave() != null) {
+                        System.out.println(">> Mensajes con WM_Central no comprensibles (orden sin cifrar: " + orden + ")");
+                        continue;
+                    }
+                    System.out.println("[KAFKA] <- orden: " + orden + (cifrada ? " (cifrada)" : ""));
                     // try dentro del for: una orden mal escrita no debe parar el hilo
                     try {
                         Estacion.procesarOrden(c);
                     } catch (Exception e) {
-                        System.out.println("[KAFKA] Orden incorrecta (" + m.value() + "): " + e);
+                        System.out.println("[KAFKA] Orden incorrecta (" + orden + "): " + e);
                     }
                 }
             }
