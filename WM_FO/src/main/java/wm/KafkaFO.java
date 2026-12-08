@@ -13,6 +13,7 @@ public class KafkaFO {
     public static final String NOTIFICACIONES = "wm.notificaciones";
     public static final String ESTACIONES = "wm.estaciones";
     public static final String ERRORES = "wm.errores"; // los errores se los mando a la central
+    public static final String LATIDO = "wm.latido"; // la central publica aqui un latido cada segundo
 
     private static String broker;
     private static KafkaProducer<String, String> productor;

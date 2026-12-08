@@ -2,6 +2,7 @@ package wm;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
@@ -22,6 +23,9 @@ public class KafkaCentral {
     // los otros modulos (engine, operario) mandan aqui sus errores: ERROR#quien#texto
     public static final String ERRORES = "wm.errores";
 
+    // la central publica aqui un latido cada segundo: los FO y los engines saben si sigue viva
+    public static final String LATIDO = "wm.latido";
+
     // provincias: cada una tiene su propio topic de ordenes (wm.ordenes.ALICANTE...)
     // asi cada engine solo recibe las ordenes de su provincia y no las de todas
     public static final String[] REGIONES = { "ALICANTE", "VALENCIA", "MADRID", "BARCELONA", "SEVILLA" };
@@ -41,6 +45,25 @@ public class KafkaCentral {
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class.getName());
         productor = new KafkaProducer<>(props);
+
+        //3.latido: un mensaje cada segundo en wm.latido. Si deja de llegar,
+        // los FO y los engines saben que la central se ha caido
+        Thread latido = new Thread(() -> {
+            while (true) {
+                try {
+                    productor.send(new ProducerRecord<>(LATIDO, "CENTRAL", "LATIDO#CENTRAL")); // sin println: uno por segundo
+                } catch (Exception e) {
+                    // kafka no disponible: el latido no llega, que es lo que veran los demas
+                }
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        });
+        latido.setDaemon(true);
+        latido.start();
     }
 
     private static void crearTopics() throws Exception {
@@ -56,11 +79,14 @@ public class KafkaCentral {
 
             //2.apuntar los que no estan
             List<NewTopic> nuevos = new ArrayList<>();
-            List<String> topics = new ArrayList<>(List.of(SOLICITUDES, TELEMETRIA, NOTIFICACIONES, ESTACIONES, ERRORES));
+                        List<String> topics = new ArrayList<>(List.of(SOLICITUDES, TELEMETRIA, NOTIFICACIONES, ESTACIONES, ERRORES, LATIDO));
             for (String r : REGIONES) topics.add(ordenes(r)); // y uno de ordenes por provincia
             for (String topic : topics) {
                 if (!existentes.contains(topic)) {
-                    nuevos.add(new NewTopic(topic, 1, (short) 1)); // 1 particion y 1 replica
+                    NewTopic nuevo = new NewTopic(topic, 1, (short) 1); // 1 particion y 1 replica
+                    // los latidos solo sirven en el momento: kafka los borra al minuto para que no se acumulen
+                    if (topic.equals(LATIDO)) nuevo.configs(Map.of("retention.ms", "60000", "segment.ms", "60000"));
+                    nuevos.add(nuevo);
                 }
             }
 

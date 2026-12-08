@@ -113,6 +113,7 @@ Como **key** de cada mensaje se pone el ID de la WS (o del FO en `wm.notificacio
 | `wm.notificaciones` | CENTRAL → FO |
 | `wm.estaciones` | CENTRAL → FO (estado de todas las WS) |
 | `wm.errores` | Engines y FO → CENTRAL (sus errores, salen en las alertas del panel) |
+| `wm.latido` | CENTRAL → Engines y FO (un latido por segundo para saber si sigue viva) |
 
 **group.id:** CENTRAL usa `central`. Cada Engine usa su ID (`WS-01`) y cada FO el suyo (`FO-01`), para que **todos** reciban todos los mensajes del topic y cada uno filtre los que le tocan.
 
@@ -163,7 +164,10 @@ Como **key** de cada mensaje se pone el ID de la WS (o del FO en `wm.notificacio
 | Mensaje | Cuándo |
 |---|---|
 | `ERROR#<quien>#<texto>` | Un módulo tiene un problema: el Engine pierde su Monitor, el FO no puede leer su fichero o tiene una línea mal escrita, piden una estación o unos segundos no válidos... La CENTRAL lo muestra en **Alertas**. |
-
+### `wm.latido` (CENTRAL → Engines y FO)
+| Mensaje | Cuándo |
+|---|---|
+| `LATIDO#CENTRAL` | Cada segundo. Engines y FO lo leen siempre desde el final. Si pasan 5 s sin latido (medidos con su propio reloj, porque los de las máquinas no están sincronizados) dan la CENTRAL por caída. Kafka borra los latidos al minuto. |
 ### Trazabilidad
 Cada riego que llega a la CENTRAL recibe un número de operación (`OP-0001`, `OP-0002`...). La CENTRAL apunta con la hora cada paso de esa operación (solicitud, validación, `INICIAR`, `INICIADO`, telemetría, `FIN`, `RESUMEN` o `DENEGADO`) y el panel muestra la historia completa de cada riego.
 
@@ -177,7 +181,8 @@ Los operarios que existen están en `WM_Central/src/main/resources/operarios.txt
 - Si cae el **Monitor** durante un riego, el Engine corta el riego (`FIN#...#MONITOR`, la CENTRAL lo marca `CORTADA (MONITOR)` y el FO recibe su RESUMEN) y se queda averiado sin dejar regar hasta que el Monitor vuelva.
 - Si cae el **Engine** durante un riego, el Monitor avisa de la avería a la CENTRAL y esta manda `AVERIA` al FO. El Engine apunta cada segundo el riego en marcha en `datos/riego_<id>.txt` (en docker es el volumen `wm-riegos`); al volver encuentra el fichero y manda `FIN#...#CAIDA_ENGINE` con lo que se había regado, así el FO recibe su RESUMEN.
 - Si un **FO** se cierra durante un riego, el riego sigue. Al volver, Kafka le da los avisos desde donde lo dejó (su grupo guarda el offset), así que ve el resultado.
-- Si la **CENTRAL** no contesta a una petición en 25 s, el FO muestra `Imposible conectar con WM_Central`.
+- Si cae la **CENTRAL** (o no llega a Kafka), en unos 5 s el Engine, el Monitor y el FO muestran `Imposible conectar con WM_Central`. El riego en curso termina con normalidad (su `FIN` espera en Kafka hasta que vuelva la CENTRAL), pero no se admiten riegos nuevos ni desde la estación ni desde el FO. Cuando vuelve el latido, todos lo avisan y se puede regar otra vez; los Monitores se vuelven a registrar solos.
+- Si la **CENTRAL** está viva pero no contesta a una petición en 25 s, el FO muestra `Imposible conectar con WM_Central (no contesta)`.
 
 ## 6. Ejemplo completo: un riego pedido por un operario
 
