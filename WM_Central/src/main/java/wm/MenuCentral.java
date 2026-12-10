@@ -35,6 +35,12 @@ public class MenuCentral extends Thread {
                 case "6":
                     orden(sc, "revocar");
                     break;
+                case "7":
+                    orden(sc, "alterarclave");
+                    break;
+                case "8":
+                    orden(sc, "restaurarclave");
+                    break;
                 case "":
                     break; // Enter suelto vuelve a mostrar el menu
                 default:
@@ -48,6 +54,7 @@ public class MenuCentral extends Thread {
         System.out.println();
         System.out.println("=== CENTRAL ===");
         System.out.println("1) Ver estaciones  2) Regar  3) Bloquear (fuera de servicio)  4) Activar  5) Dar de baja  6) Revocar clave");
+        System.out.println("Pruebas: 7) Cambiar la clave de una WS solo en la central  8) Volver a poner su clave buena");
         System.out.print("Opcion: ");
     }
 

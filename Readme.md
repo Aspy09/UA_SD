@@ -204,6 +204,16 @@ CENTRAL → wm.notificaciones  RESUMEN#FO-01#WS-04#684.0#60#TIEMPO
 
 ## 7. Release 2: API_Central (REST)
 
+**Módulo aparte** (`API_Central`): es la API pública del sistema. La usan el Front, WM_W y cualquier cliente (Postman…). Recibe cada petición y la pasa a la CENTRAL por la red interna (`CENTRAL_URL`), añadiendo `X-Forwarded-For` con la IP de quien llama (para la auditoría). Solo deja pasar las rutas de la tabla de abajo; las órdenes internas del panel (`/api/orden`) no se exponen.
+
+- Si **API_Central se cae**, la CENTRAL sigue funcionando (sockets, Kafka, riegos) y el Front muestra `Imposible conectar con API_Central`.
+- Si **la CENTRAL se cae**, API_Central sigue viva y contesta `503 {"error":"WM_Central no disponible"}`; el Front muestra `WM_Central no disponible (API_Central sí responde)`.
+
+| Variable | Para qué |
+|---|---|
+| `CENTRAL_URL` | Dirección interna de la CENTRAL (docker: `http://central:8080`, Railway: `http://wmcentral.railway.internal:8080`) |
+| `PORT` | Puerto de la API (por defecto 8081) |
+
 La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respuestas son JSON y llevan la cabecera CORS `Access-Control-Allow-Origin: *` para que el Front (en otro dominio) pueda usarla.
 
 | Método | Ruta | Qué hace |
@@ -215,6 +225,7 @@ La CENTRAL expone una API REST en el mismo puerto que el panel. Todas las respue
 | GET | `/api/operarios` | Operarios dados de alta |
 | GET | `/api/riegos` | Últimos riegos con todos sus pasos |
 | GET | `/api/alertas` | Últimas alertas |
+| POST | `/api/alertas` | Otro módulo avisa de un error: `origen` y `texto` (ej. WM_W: `Imposible acceder al clima. Conexión con OpenWeather no disponible`). Sale en las alertas y en la auditoría (`ERROR_MODULO`) |
 | GET | `/api/mensajes` | Actividad reciente |
 | DELETE | `/api/estaciones/<id_ws>/clave` | Revocar la clave de una WS |
 | GET | `/api/auditoria?quien=&accion=&ip=&desde=&hasta=&texto=&limite=` | Consulta de la auditoría (ver sección 9) |
@@ -285,6 +296,8 @@ El id va en claro para saber con qué clave descifrar. Va así en `wm.ordenes.<P
 
 ¿Por qué AES-GCM? Es cifrado simétrico estándar y además autentica: si el mensaje se cambia por el camino o se cifró con otra clave, el descifrado falla. Entonces la CENTRAL muestra `Imposible conectar con <id_ws>. Mensajes no comprensibles` y lo apunta en la auditoría. Con la seguridad activa, un mensaje de una WS sin cifrar se descarta.
 
+**Prueba: clave distinta en un solo extremo.** Opción 7 del menú de la CENTRAL (o acción `alterarclave` de `/api/orden`, o `./central.sh`) cambia la clave de una WS **solo en la central**. Desde ese momento ninguno de los dos lados entiende al otro: el Engine muestra `Mensajes con WM_Central no comprensibles`, y la CENTRAL y el Front `Imposible conectar con WS-X. Mensajes no comprensibles`. La opción 8 (`restaurarclave`) vuelve a poner la clave buena y el sistema se recupera solo (`Comunicacion con WS-X restablecida`). El cambio no se guarda en la BD.
+
 **Revocar claves.** Opción 6 del menú de la CENTRAL, acción `revocar` de `/api/orden` o `DELETE /api/estaciones/<id_ws>/clave`. La WS pasa a `FUERA_DE_SERVICIO` (si estaba regando, se le manda `PARAR`) hasta que se vuelve a autenticar y recibe una clave nueva.
 
 **Auditoría estructurada.** No es un log: cada evento es una fila de la tabla `auditoria` de la BD de la CENTRAL (`num`, `fecha`, `ip`, `quien`, `accion`, `detalle`), y se consulta con filtros:
@@ -295,7 +308,7 @@ GET /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
 ```
 Filtros (todos opcionales): `quien`, `accion`, `ip`, `desde` y `hasta` (`2026-12-07 09:00`), `texto` (busca en el detalle) y `limite` (100 por defecto, máximo 1000). El Front tiene los mismos filtros. `quien` es siempre la WS u operario al que le pasa (también cuando lo hace la CENTRAL o WM_W).
 
-Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `RECONEXION_OK`, `RECONEXION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `MENSAJE_INCORRECTO` (mal escrito), `MENSAJE_NO_COMPRENSIBLE` (no se descifra), `MENSAJE_SIN_CIFRAR`.
+Acciones: `AUTENTICACION_OK`, `AUTENTICACION_FALLIDA`, `RECONEXION_OK`, `RECONEXION_FALLIDA`, `CAMBIO_ESTADO`, `RIEGO_AUTORIZADO`, `RIEGO_DENEGADO`, `BLOQUEO`, `ACTIVACION`, `CLAVE_REVOCADA`, `ALERTA_CLIMA`, `FIN_ALERTA_CLIMA`, `MENSAJE_INCORRECTO` (mal escrito), `MENSAJE_NO_COMPRENSIBLE` (no se descifra), `MENSAJE_SIN_CIFRAR`, `CLAVE_ALTERADA`, `CLAVE_RESTAURADA`, `COMUNICACION_RESTABLECIDA`, `ERROR_MODULO` (aviso de error de otro módulo).
 
 **IP.** Se guarda siempre que se puede: la del socket del Monitor, la de quien llama a la API (o `X-Forwarded-For` detrás del proxy de Railway) y, en Kafka, la que manda cada módulo en la cabecera `ip` del mensaje (Engine y FO la ponen al producir).
 
@@ -305,13 +318,13 @@ Módulo `WM_Front`: servidor Node.js sin librerías externas (`server.js`) que s
 
 | Variable | Para qué |
 |---|---|
-| `API_CENTRAL` | Dirección de API_Central que usará el navegador (ej. `http://localhost:8080`) |
+| `API_CENTRAL` | Dirección de API_Central que usará el navegador (ej. `http://localhost:8081`) |
 | `PORT` | Puerto del Front (por defecto 3000) |
 
 **Release 2 en local con docker compose** (perfil `release2`):
 1. Copia `.env.ejemplo` a `.env` y pon `KEYSTORE_PASS`, `REGISTRY_CLAVE` y `REGISTRY_URL=https://registry:8443`. El `.env` no se sube a GitHub.
 2. Crea el certificado en `certs/wm.p12` con el comando `keytool` del `.env.ejemplo` (con la misma contraseña). La carpeta `certs/` tampoco se sube.
-3. `docker compose --profile release2 up -d --build kafka central registry front`
-4. Front en `http://localhost:3000`, panel y API_Central en `http://localhost:8080`, Registry en `https://localhost:8443`.
+3. `docker compose --profile release2 up -d --build` (kafka, central, registry, api y front)
+4. Front en `http://localhost:3000`, API_Central en `http://localhost:8081`, panel de la CENTRAL en `http://localhost:8080`, Registry en `https://localhost:8443`.
 
 Sin `.env` la central arranca como en la Release 1 (sin TLS ni token).

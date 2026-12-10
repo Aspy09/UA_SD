@@ -7,6 +7,8 @@ import java.sql.SQLException;
 public class Riegos {
     // ip del modulo que mando el mensaje que se esta procesando (cabecera "ip" de kafka), para la auditoria
     static final ThreadLocal<String> IP = new ThreadLocal<>();
+    // ws con las que ahora mismo no nos entendemos (para avisar una vez al empezar y otra al recuperarse, no en cada mensaje)
+    private static final java.util.Set<String> incomprensibles = java.util.concurrent.ConcurrentHashMap.newKeySet();
     // clave del mensaje de kafka (el id de quien lo manda), por si el texto viene tan mal que no se sabe de quien es
     private static final ThreadLocal<String> CLAVE = new ThreadLocal<>();
 
@@ -49,9 +51,14 @@ public class Riegos {
                 }
             } catch (Exception e) {
                 // clave distinta, revocada o mensaje cambiado por el camino: no se entiende
-                Mensajes.alerta("Imposible conectar con " + c[0] + ". Mensajes no comprensibles");
+                if (incomprensibles.add(c[0])) Mensajes.alerta("Imposible conectar con " + c[0] + ". Mensajes no comprensibles");
                 Auditoria.evento(IP.get(), c[0], "MENSAJE_NO_COMPRENSIBLE", topic + ": " + e.getMessage());
                 return;
+            }
+            // vuelve a entenderse despues de un fallo: la clave vuelve a ser la buena
+            if (incomprensibles.remove(c[0])) {
+                Mensajes.alerta("Comunicacion con " + c[0] + " restablecida: mensajes comprensibles otra vez");
+                Auditoria.evento(IP.get(), c[0], "COMUNICACION_RESTABLECIDA", topic);
             }
             c = mensaje.split("#");
         } else if (ClienteRegistry.activo() && !topic.equals(KafkaCentral.ERRORES)
@@ -205,6 +212,9 @@ public class Riegos {
     private static void denegar(String op, String origen, String idWS, String motivo) {
         Auditoria.evento(IP.get(), origen, "RIEGO_DENEGADO", idWS + ": " + motivo);
         Mensajes.alerta(op + " Denegado " + idWS + " a " + origen + ": " + motivo);
+        // los errores que pide la guia, tal cual
+        if (motivo.equals("FUERA_DE_SERVICIO")) Mensajes.alerta(idWS + " no disponible. WS fuera de servicio");
+        else if (motivo.equals("DESCONECTADA")) Mensajes.alerta(idWS + " no disponible. WS desconectada");
         notificar(origen, "DENEGADO#" + origen + "#" + idWS + "#" + motivo);
         Operaciones.paso(op, "DENEGADO a " + origen + ": " + motivo);
         Operaciones.terminar(op, "DENEGADA (" + motivo + ")");
