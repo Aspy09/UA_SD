@@ -173,6 +173,15 @@ public class PanelWeb {
                     case "revocar":
                         Estaciones.revocar(id, ApiCentral.ip(ex));
                         break;
+                    case "alterarclave":   // prueba: clave distinta solo en la central
+                    case "restaurarclave": // y volver a la buena
+                        String fallo = accion.equals("alterarclave") ? Estaciones.alterarClave(id, ApiCentral.ip(ex))
+                                                                     : Estaciones.restaurarClave(id, ApiCentral.ip(ex));
+                        if (fallo != null && ids.size() == 1) {
+                            responder(ex, 400, "text/plain", fallo);
+                            return;
+                        }
+                        break;
                     case "baja":
                         // solo se pueden dar de baja las desconectadas; con TODAS se saltan las demas
                         String motivo = Estaciones.darDeBaja(id);
