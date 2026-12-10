@@ -41,7 +41,8 @@ pedir_estacion() {
 while true; do
     echo
     echo "=== CENTRAL ==="
-    echo "1) Ver estaciones  2) Regar  3) Bloquear (fuera de servicio)  4) Activar  5) Dar de baja  6) Salir"
+    echo "1) Ver estaciones  2) Regar  3) Bloquear (fuera de servicio)  4) Activar  5) Dar de baja  6) Revocar clave"
+    echo "Pruebas: 7) Cambiar la clave de una WS solo en la central  8) Volver a poner su clave buena    0) Salir"
     read -r -p "Opcion: " OPCION || exit 0
     case "$OPCION" in
         1) ver_estaciones ;;
@@ -51,7 +52,10 @@ while true; do
         3) pedir_estacion; orden bloquear "$WS" "$REGION" ;;
         4) pedir_estacion; orden activar "$WS" "$REGION" ;;
         5) pedir_estacion; orden baja "$WS" "$REGION" ;;
-        6) exit 0 ;;
+        6) pedir_estacion; orden revocar "$WS" "$REGION" ;;
+        7) pedir_estacion; orden alterarclave "$WS" "$REGION" ;;
+        8) pedir_estacion; orden restaurarclave "$WS" "$REGION" ;;
+        0) exit 0 ;;
         "") ;;
         *) echo "Opcion no valida" ;;
     esac

@@ -171,6 +171,23 @@ public class Estaciones {
         return true;
     }
 
+    // prueba de la guia: clave distinta solo en la central. devuelve null si va bien o el motivo si no
+    public static synchronized String alterarClave(String id, String ip) throws Exception {
+        if (estaciones.get(id) == null) return "No existe la estacion " + id;
+        if (!Claves.alterar(id)) return id + " no tiene clave (no esta autenticada)";
+        Mensajes.alerta("PRUEBA: CENTRAL cambia la clave de " + id + " solo en su lado. Sus mensajes dejaran de entenderse");
+        Auditoria.evento(ip, id, "CLAVE_ALTERADA", "prueba: clave distinta solo en la central");
+        return null;
+    }
+
+    public static synchronized String restaurarClave(String id, String ip) {
+        if (estaciones.get(id) == null) return "No existe la estacion " + id;
+        if (!Claves.restaurar(id)) return id + " no tiene la clave cambiada";
+        Mensajes.add("CENTRAL vuelve a poner la clave buena de " + id);
+        Auditoria.evento(ip, id, "CLAVE_RESTAURADA", "vuelve la clave buena");
+        return null;
+    }
+
     // se ha vuelto a autenticar: ya no esta revocada
     public static synchronized void quitarRevocada(String id) {
         Estacion ws = estaciones.get(id);
