@@ -330,3 +330,66 @@ Módulo `WM_Front`: servidor Node.js sin librerías externas (`server.js`) que s
 4. Front en `http://localhost:3000`, API_Central en `http://localhost:8081`, panel de la CENTRAL en `http://localhost:8080`, Registry en `https://localhost:8443`.
 
 Sin `.env` la central arranca como en la Release 1 (sin TLS ni token).
+
+## 11. Release 2: WM_W, Monitor y Engine
+
+### WM_W (oficina del clima)
+Cada 4 s lee `clima.txt`, consulta OpenWeather (*Current weather data*, `units=metric`) y avisa a API_Central **solo cuando cambia** el estado de una WS:
+
+| Situación | Petición a API_Central |
+|---|---|
+| Temperatura < 0 ºC (`helada`) o lluvia: `Rain`, `Drizzle`, `Thunderstorm` (`lluvia`) | `PUT /api/estaciones/<id_ws>/clima?motivo=<motivo>` |
+| Vuelve el buen tiempo | `DELETE /api/estaciones/<id_ws>/clima` |
+| OpenWeather no responde | `POST /api/alertas?origen=WM_W&texto=Imposible acceder al clima. Conexión con OpenWeather no disponible (<ciudad>)` (una vez, no cada 4 s). Se mantiene el último estado conocido |
+
+- `clima.txt`: una línea `WS-01#Alicante,ES` por estación. Se relee en cada consulta: se puede editar a mano sin reiniciar.
+- Una consulta por **ciudad distinta** aunque la compartan varias WS. El plan gratis da 60 llamadas/min: como mucho 4 ciudades distintas.
+- Menú: `1)` cambiar la ciudad de una WS (escribe en `clima.txt`), `2)` simular mal tiempo en una WS, `3)` quitar la simulación, `4)` ver estado.
+
+| Variable | Para qué |
+|---|---|
+| `API_CENTRAL` | API_Central (en el `.env`: `API_CENTRAL_CLIMA`; por defecto `http://api:8081`) |
+| `OPENWEATHER_API_KEY` | API key de OpenWeather (solo en el `.env`) |
+| `FICHERO_CLIMA` | Fichero de ciudades (en docker `WM_W/datos/clima.txt`, montado como volumen) |
+
+Lanzar: `docker compose run --rm --no-deps clima`
+
+### Monitor (WM_WS_M)
+Menú (`./estacion.sh menu WS-05 monitor`): `1)` alta en WM_Registry (`POST /registro` por HTTPS con `X-API-Key`; devuelve el token), `2)` baja, `3)` autenticarse en la CENTRAL (tras revocar la clave), `4)` ver estado, `5)` salir del menú.
+
+Al conectar con la CENTRAL usa la mejor credencial que tenga:
+1. Clave guardada → `RECONECTAR#<id_ws>#<prueba>`.
+2. Token → `AUTENTICAR#<id_ws>#<token>#<ubicacion>#<provincia>` → recibe la clave AES.
+3. Nada → `REGISTRO` de la Release 1; si la CENTRAL contesta `USA_AUTENTICAR`, espera a que se use la opción 1.
+
+- **TLS:** el socket con la CENTRAL y el HTTPS con el Registry solo confían en `certs/wm.crt`, la parte **pública** del certificado. La WS nunca tiene la clave privada.
+- **Revocación:** si `VIDA` responde `CLAVE_REVOCADA`, avisa, borra la clave y el Engine deja de usarla. Con la opción 3 recibe una nueva.
+- El token y la clave se guardan en el volumen `wm-credenciales`: sobreviven a un reinicio del Monitor.
+- Si no llega a la CENTRAL muestra `Imposible conectar con WM_Central` y reintenta cada 5 s.
+
+| Variable | Para qué |
+|---|---|
+| `REGISTRY_URL` | Dirección del Registry (local `https://registry:8443`) |
+| `REGISTRY_CLAVE` | Clave de la cabecera `X-API-Key` (solo en el `.env`) |
+| `CERT_FILE` | `/certs/wm.crt`. Si no existe, todo va sin TLS (Release 1) |
+
+Mensajes nuevos Monitor → Engine:
+
+| Mensaje | Respuesta | Cuándo |
+|---|---|---|
+| `ID#<id_ws>#<ubicacion>#<provincia>#<clave>` | — | Al conectar el Engine (clave vacía si no hay) |
+| `CLAVE#<id_ws>#<clave>` | `OK#<id_ws>` | Cuando la clave cambia (vacía = revocada) |
+
+### Engine (WM_WS_E)
+- Con clave, **todos** sus mensajes a Kafka van cifrados con AES-256-GCM: `<id_ws>#<base64>` (la misma clase `Cifrado` que la CENTRAL).
+- Descifra las órdenes de `wm.ordenes.<PROVINCIA>`. Si no puede, o le llega una orden en claro teniendo clave, muestra `Mensajes con WM_Central no comprensibles` y la descarta.
+- Muestra `CLIMA#<id_ws>#ON#<motivo>` y `CLIMA#<id_ws>#OFF`.
+- Engine y FO ponen en cada mensaje de Kafka la cabecera `ip` con la IP del ordenador (`IP_HOST`, la calculan `estacion.sh` y `operario.sh`) para la auditoría.
+
+### Despliegue mixto (laboratorio)
+Nube (Railway): CENTRAL, API_Central, BD, Kafka, Registry y Front. En el PC del laboratorio, solo estaciones, FO y WM_W:
+1. `.env` con `CENTRAL`, `KAFKA` y `REGISTRY_URL` (proxies TCP de Railway), `REGISTRY_CLAVE`, `API_CENTRAL_CLIMA` (dominio del servicio `api`) y `OPENWEATHER_API_KEY`.
+2. `certs/wm.crt` = la parte pública del certificado desplegado en Railway.
+3. `docker compose --profile interactivo build`
+4. `./estacion.sh WS-01` → `./estacion.sh menu WS-01 monitor` (opción 1) · `./operario.sh FO-01` · `docker compose run --rm --no-deps clima`
+5. Si no conecta, comprobar que la red deja pasar los puertos de los proxies: `timeout 5 bash -c '</dev/tcp/<host>/<puerto>' && echo OK`
