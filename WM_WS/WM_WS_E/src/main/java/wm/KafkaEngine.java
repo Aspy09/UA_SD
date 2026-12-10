@@ -1,5 +1,7 @@
 package wm;
 
+import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -27,6 +29,25 @@ public class KafkaEngine {
     // clave AES de esta estacion: la da la central al monitor al autenticarse y el monitor nos la pasa.
     // null = sin clave (release 1 o revocada): los mensajes van sin cifrar
     private static volatile String clave = null;
+
+    // ip de este ordenador para la auditoria de la central: va en la cabecera "ip" de cada mensaje.
+    // En docker la ip del contenedor no sirve, asi que los scripts pasan la del ordenador en IP_HOST
+    private static final String IP = ipLocal();
+
+    private static String ipLocal() {
+        String ip = System.getenv("IP_HOST");
+        if (ip != null && !ip.isBlank()) return ip.trim();
+        try {
+            return InetAddress.getLocalHost().getHostAddress();
+        } catch (Exception e) {
+            return "desconocida";
+        }
+    }
+
+    private static ProducerRecord<String, String> conIp(ProducerRecord<String, String> r) {
+        r.headers().add("ip", IP.getBytes(StandardCharsets.UTF_8));
+        return r;
+    }
 
     public static void setClave(String nueva) {
         clave = nueva;
@@ -62,7 +83,7 @@ public class KafkaEngine {
                 return;
             }
         }
-        productor.send(new ProducerRecord<>(topic, idWS, valor));
+        productor.send(conIp(new ProducerRecord<>(topic, idWS, valor)));
         System.out.println("[KAFKA] -> " + topic + ": " + mensaje + (k != null ? " (cifrado)" : ""));
     }
         // mandar un error a la central para que lo vea en sus alertas: ERROR#quien#texto
