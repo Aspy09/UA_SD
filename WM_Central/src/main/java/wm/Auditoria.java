@@ -6,9 +6,9 @@ import java.util.List;
 
 // auditoria estructurada (quien = la ws o el operario al que le pasa): cada evento es una fila de la tabla auditoria de la bd (fecha, ip, quien, accion, detalle)
 // asi se puede consultar, ej. "mensajes mal escritos de la WS-08": /api/auditoria?quien=WS-08&accion=MENSAJE_INCORRECTO
-// acciones: AUTENTICACION_OK, AUTENTICACION_FALLIDA, RECONEXION_OK, CAMBIO_ESTADO, RIEGO_AUTORIZADO, RIEGO_DENEGADO,
+// acciones: AUTENTICACION_OK, AUTENTICACION_FALLIDA, RECONEXION_OK/FALLIDA, CAMBIO_ESTADO, RIEGO_AUTORIZADO, RIEGO_DENEGADO,
 //           BLOQUEO, ACTIVACION, CLAVE_REVOCADA, ALERTA_CLIMA, FIN_ALERTA_CLIMA, MENSAJE_INCORRECTO,
-//           MENSAJE_NO_COMPRENSIBLE, MENSAJE_SIN_CIFRAR
+//           MENSAJE_NO_COMPRENSIBLE, MENSAJE_SIN_CIFRAR, CLAVE_ALTERADA, CLAVE_RESTAURADA, COMUNICACION_RESTABLECIDA, ERROR_MODULO
 public class Auditoria {
     private static final DateTimeFormatter FECHA = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 

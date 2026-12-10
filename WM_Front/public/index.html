@@ -95,8 +95,12 @@
     return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  // si API_Central contesta 503 es que ella funciona pero WM_Central no (lo distinguimos para el mensaje)
+  class CentralCaida extends Error {}
+
   async function pedir(ruta) {
     const r = await fetch(API + ruta);
+    if (r.status === 503) throw new CentralCaida();
     if (!r.ok) throw new Error(ruta + ' respondio ' + r.status);
     return r.json();
   }
@@ -117,6 +121,7 @@
     $('estaciones').innerHTML = filtradas.length ? filtradas.map(w => {
       // registro y token: autenticada (tiene clave), revocada o sin autenticar
       const registro = w.revocada ? '<span class="etiqueta mal">Clave revocada</span>'
+                     : w.claveAlterada ? '<span class="etiqueta mal">Clave cambiada: mensajes no comprensibles</span>'
                      : w.autenticada ? '<span class="etiqueta ok">Autenticada (token)</span>'
                      : '<span class="etiqueta">Sin autenticar</span>';
       const clima = w.alertaClima ? '<span class="etiqueta aviso">Alerta de clima: ' + esc(w.alertaClima) + '</span>' : '<span class="etiqueta ok">Clima OK</span>';
@@ -160,11 +165,16 @@
       $('estado').className = '';
       $('estado').textContent = 'Conectado a API_Central · ' + new Date().toLocaleTimeString();
     } catch (e) {
-      // API_Central caida o sin red: se avisa y se sigue intentando
+      // se avisa y se sigue intentando cada 2 s (los datos de la ultima vez se quedan en pantalla)
       $('error').style.display = 'block';
-      $('error').textContent = 'Imposible conectar con API_Central (' + API + '). Reintentando...';
+      if (e instanceof CentralCaida) {
+        $('error').textContent = 'WM_Central no disponible (API_Central sí responde). Reintentando...';
+        $('estado').textContent = 'WM_Central caída';
+      } else {
+        $('error').textContent = 'Imposible conectar con API_Central (' + API + '). Reintentando...';
+        $('estado').textContent = 'Sin conexión con API_Central';
+      }
       $('estado').className = 'mal';
-      $('estado').textContent = 'Sin conexión con API_Central';
     }
   }
 

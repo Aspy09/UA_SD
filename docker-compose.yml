@@ -39,7 +39,7 @@ services:
       REGISTRY_CLAVE: ${REGISTRY_CLAVE:-}
     ports:
       - "9000:9000"
-      - "8080:8080"         # panel web y API_Central: http://localhost:8080
+      - "8080:8080"         # panel web de la central (la api publica es el servicio api)
     volumes:
       - central-datos:/data   # la bd sqlite y la auditoria sobreviven a los reinicios
       - ./certs:/certs:ro     # certificado (no se sube a github)
@@ -74,6 +74,8 @@ services:
   engine:
     build: ./WM_WS/WM_WS_E
     command: ["kafka:19092", "monitor:8001"]
+    environment:
+      IP_HOST: ${IP_HOST:-}   # ip del ordenador para la auditoria (la ponen estacion.sh y operario.sh)
     stdin_open: true
     tty: true
     depends_on:
@@ -84,6 +86,8 @@ services:
   fo:
     build: ./WM_FO
     command: ["kafka:19092", "FO-01"]
+    environment:
+      IP_HOST: ${IP_HOST:-}   # ip del ordenador para la auditoria (la ponen estacion.sh y operario.sh)
     stdin_open: true
     tty: true
     depends_on:
@@ -94,7 +98,7 @@ services:
   clima:
     build: ./WM_W
     environment:
-      API_CENTRAL: ${API_CENTRAL_CLIMA:-http://central:8080}
+      API_CENTRAL: ${API_CENTRAL_CLIMA:-http://api:8081}   # avisa por API_Central, no directamente a la central
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
       FICHERO_CLIMA: /app/datos/clima.txt
     volumes:
@@ -121,12 +125,23 @@ services:
       - ./certs:/certs:ro
     profiles: ["release2"]
 
+  # release 2: API_Central, la api rest publica. Modulo aparte: si se cae, la central sigue regando;
+  # si se cae la central, la api contesta 503 "WM_Central no disponible"
+  api:
+    build: ./API_Central
+    environment:
+      PORT: 8081
+      CENTRAL_URL: http://central:8080   # por la red interna de docker
+    ports:
+      - "8081:8081"         # http://localhost:8081/api/estaciones
+    profiles: ["release2"]
+
   # release 2: panel web en node.js que pide todo a API_Central
   front:
     build: ./WM_Front
     environment:
       PORT: 3000
-      API_CENTRAL: ${API_CENTRAL:-http://localhost:8080}   # la usa el navegador, por eso localhost
+      API_CENTRAL: ${API_CENTRAL:-http://localhost:8081}   # API_Central. La usa el navegador, por eso localhost
     ports:
       - "3000:3000"         # http://localhost:3000
     profiles: ["release2"]
