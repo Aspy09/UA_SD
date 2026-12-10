@@ -138,7 +138,7 @@ public class App {
             // Sin respuesta no es un rechazo: la central puede estar arrancando
             // (el proxy de railway acepta la conexion y luego la cierra). Se reintenta
             if (respuesta == null) {
-                System.out.println("CENTRAL no respondio. Reintento en 5 s");
+                System.out.println("Imposible conectar con WM_Central: no respondio. Reintento en 5 s");
                 s.close();
                 return false;
             }
@@ -164,7 +164,7 @@ public class App {
 
             return true;
         } catch (Exception e) {
-            System.out.println("CENTRAL no disponible (" + e.getMessage() + ")");
+            System.out.println("Imposible conectar con WM_Central (" + e.getMessage() + "). Reintento en 5 s");
             return false;
         }
     }

@@ -79,7 +79,7 @@ public class KafkaCentral {
 
             //2.apuntar los que no estan
             List<NewTopic> nuevos = new ArrayList<>();
-                        List<String> topics = new ArrayList<>(List.of(SOLICITUDES, TELEMETRIA, NOTIFICACIONES, ESTACIONES, ERRORES, LATIDO));
+            List<String> topics = new ArrayList<>(List.of(SOLICITUDES, TELEMETRIA, NOTIFICACIONES, ESTACIONES, ERRORES, LATIDO));
             for (String r : REGIONES) topics.add(ordenes(r)); // y uno de ordenes por provincia
             for (String topic : topics) {
                 if (!existentes.contains(topic)) {

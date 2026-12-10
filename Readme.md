@@ -164,10 +164,12 @@ Como **key** de cada mensaje se pone el ID de la WS (o del FO en `wm.notificacio
 | Mensaje | Cuándo |
 |---|---|
 | `ERROR#<quien>#<texto>` | Un módulo tiene un problema: el Engine pierde su Monitor, el FO no puede leer su fichero o tiene una línea mal escrita, piden una estación o unos segundos no válidos... La CENTRAL lo muestra en **Alertas**. |
+
 ### `wm.latido` (CENTRAL → Engines y FO)
 | Mensaje | Cuándo |
 |---|---|
 | `LATIDO#CENTRAL` | Cada segundo. Engines y FO lo leen siempre desde el final. Si pasan 5 s sin latido (medidos con su propio reloj, porque los de las máquinas no están sincronizados) dan la CENTRAL por caída. Kafka borra los latidos al minuto. |
+
 ### Trazabilidad
 Cada riego que llega a la CENTRAL recibe un número de operación (`OP-0001`, `OP-0002`...). La CENTRAL apunta con la hora cada paso de esa operación (solicitud, validación, `INICIAR`, `INICIADO`, telemetría, `FIN`, `RESUMEN` o `DENEGADO`) y el panel muestra la historia completa de cada riego.
 
