@@ -16,6 +16,7 @@ import com.sun.net.httpserver.HttpServer;
 //   GET    /api/operarios                -> operarios dados de alta
 //   GET    /api/riegos                   -> ultimos riegos con sus pasos
 //   GET    /api/alertas                  -> ultimas alertas
+//   POST   /api/alertas?origen=WM_W&texto=...  -> otro modulo avisa de un error (ej. OpenWeather no disponible)
 //   GET    /api/mensajes                 -> ultimos mensajes de actividad normal
 //   DELETE /api/estaciones/WS-14/clave   -> revocar la clave de cifrado de una ws
 //   GET    /api/auditoria                -> ultimos eventos de auditoria
@@ -159,7 +160,23 @@ public class ApiCentral {
     }
 
     private static void alertas(HttpExchange ex) throws IOException {
-        if (preflight(ex) || !soloGet(ex)) return;
+        if (preflight(ex)) return;
+        if (ex.getRequestMethod().equals("POST")) {
+            // aviso de error de otro modulo: sale en las alertas (central y front) y queda en la auditoria
+            // parametros en la url o en el cuerpo (como un formulario)
+            java.util.Map<String, String> p = PanelWeb.parametros(ex.getRequestURI().getRawQuery());
+            p.putAll(PanelWeb.parametros(new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)));
+            String origen = p.get("origen"), texto = p.get("texto");
+            if (origen == null || texto == null || origen.isBlank() || texto.isBlank()) {
+                error(ex, 400, "Faltan origen y texto");
+                return;
+            }
+            Mensajes.alerta(origen + ": " + texto);
+            Auditoria.evento(ip(ex), origen, "ERROR_MODULO", texto);
+            PanelWeb.responder(ex, 201, "application/json; charset=utf-8", "{\"resultado\":\"OK\"}");
+            return;
+        }
+        if (!soloGet(ex)) return;
         PanelWeb.responder(ex, 200, "application/json; charset=utf-8", lista(Mensajes.ultimasAlertas()));
     }
 
@@ -173,6 +190,7 @@ public class ApiCentral {
             + ",\"alertaClima\":" + PanelWeb.texto(ws.getAlertaClima())
             + ",\"autenticada\":" + Claves.tiene(ws.getId())
             + ",\"revocada\":" + ws.isRevocada()
+            + ",\"claveAlterada\":" + Claves.alterada(ws.getId())
             + ",\"caudal\":" + ws.getCaudal()
             + ",\"volumen\":" + ws.getVolumen()
             + ",\"operario\":" + PanelWeb.texto(ws.getOperario()) + "}";
