@@ -25,6 +25,8 @@
 
 cd "$(dirname "$0")" || exit 1          # docker compose se ejecuta en la raiz del repo
 . ./cargar_env.sh                       # CENTRAL y KAFKA del .env, si hay
+# ip de este ordenador: la central la apunta en la auditoria (la del contenedor no sirve)
+export IP_HOST="${IP_HOST:-$(hostname -I 2>/dev/null | cut -d' ' -f1)}"
 
 # si solo se ha puesto una de las dos direcciones, seguro que falta la otra: no lanzo nada
 # (pasaba que los monitores iban a railway y los engines al kafka local y los riegos no llegaban)

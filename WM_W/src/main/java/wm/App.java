@@ -75,7 +75,14 @@ public class App {
                 avisos.remove(ciudad);
             } catch (Exception e) {
                 // OpenWeather no responde: se mantiene el ultimo estado conocido de la ciudad
-                avisarUnaVez(ciudad, "Imposible acceder al clima de " + ciudad + " (" + e.getMessage() + "). Se mantiene el ultimo estado");
+                // y se avisa a la central (una vez, no cada 4 s) para que salga en sus alertas y en el front
+                if (avisarUnaVez(ciudad, "Imposible acceder al clima de " + ciudad + " (" + e.getMessage() + "). Se mantiene el ultimo estado")) {
+                    try {
+                        central.alerta("Imposible acceder al clima. Conexión con OpenWeather no disponible (" + ciudad + ")");
+                    } catch (Exception ex) {
+                        System.out.println("Tampoco se pudo avisar a la central: " + ex.getMessage());
+                    }
+                }
             }
         }
 
@@ -98,9 +105,12 @@ public class App {
         }
     }
 
-    // escribe un error solo si es distinto del ultimo de esa misma cosa (no repetirlo cada 4 s)
-    private static void avisarUnaVez(String clave, String texto) {
-        if (!texto.equals(avisos.put(clave, texto))) System.out.println(texto);
+    // escribe un error solo si es distinto del ultimo de esa misma cosa (no repetirlo cada 4 s).
+    // devuelve true si lo ha escrito (es nuevo)
+    private static boolean avisarUnaVez(String clave, String texto) {
+        if (texto.equals(avisos.put(clave, texto))) return false;
+        System.out.println(texto);
+        return true;
     }
 
     // ************************** FICHERO **************************

@@ -11,6 +11,7 @@ import java.time.Duration;
 // avisa a la central por API_Central:
 //   PUT    /api/estaciones/WS-14/clima?motivo=lluvia -> alerta
 //   DELETE /api/estaciones/WS-14/clima               -> fin de la alerta
+//   POST   /api/alertas?origen=WM_W&texto=...         -> avisar de un error (ej. OpenWeather caido)
 public class ClienteCentral {
     private final String api;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -31,5 +32,14 @@ public class ClienteCentral {
         }
         HttpResponse<String> resp = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
         if (resp.statusCode() != 200) throw new Exception("HTTP " + resp.statusCode() + " " + resp.body());
+    }
+
+    // error de WM_W para que salga en las alertas de la central y del front
+    public void alerta(String texto) throws Exception {
+        String url = api + "/api/alertas?origen=WM_W&texto=" + URLEncoder.encode(texto, StandardCharsets.UTF_8);
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(3))
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+        if (resp.statusCode() != 201) throw new Exception("HTTP " + resp.statusCode() + " " + resp.body());
     }
 }

@@ -15,6 +15,8 @@
 
 cd "$(dirname "$0")" || exit 1          # docker compose se ejecuta en la raiz del repo
 . ./cargar_env.sh                       # KAFKA del .env, si hay
+# ip de este ordenador: la central la apunta en la auditoria (la del contenedor no sirve)
+export IP_HOST="${IP_HOST:-$(hostname -I 2>/dev/null | cut -d' ' -f1)}"
 KAFKA="${KAFKA:-kafka:19092}"
 FICHERO="WM_Central/src/main/resources/operarios.txt"
 

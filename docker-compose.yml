@@ -74,6 +74,8 @@ services:
   engine:
     build: ./WM_WS/WM_WS_E
     command: ["kafka:19092", "monitor:8001"]
+    environment:
+      IP_HOST: ${IP_HOST:-}   # ip del ordenador para la auditoria (la ponen estacion.sh y operario.sh)
     stdin_open: true
     tty: true
     depends_on:
@@ -84,6 +86,8 @@ services:
   fo:
     build: ./WM_FO
     command: ["kafka:19092", "FO-01"]
+    environment:
+      IP_HOST: ${IP_HOST:-}   # ip del ordenador para la auditoria (la ponen estacion.sh y operario.sh)
     stdin_open: true
     tty: true
     depends_on:
