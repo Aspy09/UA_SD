@@ -80,3 +80,46 @@ La usé para planificar, entender los conceptos y el código, implementar, depur
 ### 13/12: Revisión de seguridad
 
 - Revisión de la conexión TLS entre el Monitor y la central y mejora para que el Monitor compruebe también que el nombre del servidor coincide con el certificado (cambio en el módulo de Matías, acordado con él y probado en local y contra Railway).
+
+
+### prompts del release 2 parte MATIAS
+**Herramienta:** Claude (Anthropic), en conversación, con acceso de solo lectura al repositorio. Los commits y los PR los hice yo.
+
+La usé para entender lo nuevo de la Release 2 (TLS, REST, tokens, AES-GCM y OpenWeather), para obtener el código por pasos y para revisar el proyecto antes de pasarlo a main. Yo tomé las decisiones de diseño, apliqué cada cambio en mi rama mati y lo probé antes del commit.
+
+### 29–30/11: Planificación y correcciones de la Release 1
+
+- Lectura del enunciado de la Release 2 y de las correcciones del profesor sobre la Release 1.
+- Reparto del trabajo con Yousra: WM_W, Monitor, Engine y las correcciones de la Release 1 para mí.
+- Direcciones de la central, Kafka y el panel leídas de un archivo .env en lugar de estar escritas en los scripts.
+- Monitor que reintenta si la central no contesta, consumidor de órdenes del Engine que se relanza a los 5 s y opciones kill y levantar en estacion.sh.
+
+### 30/11–01/12: Detección de la caída de la central
+
+- Latido de la central cada segundo en el topic wm.latido.
+- Engine y operario que avisan si deja de llegar el latido: el Engine termina el riego en curso y no admite riegos nuevos, y el operario no envía peticiones.
+- Explicación del latido y de la caída de la central en el Readme.
+
+### 01–07/12: WM_W, oficina del clima
+
+- Diseño del módulo: ciudades de cada estación en clima.txt, menú para cambiar ciudades y simular mal tiempo, y último estado conocido si OpenWeather no responde.
+- Consulta a OpenWeather cada 4 s y aviso a API_Central con PUT y DELETE solo cuando cambia el clima de una estación.
+- Obtención de la API key de OpenWeather y lectura desde el .env.
+
+### 08/12: Seguridad en el Monitor y el Engine
+
+- Explicación de TLS con certificado autofirmado, tokens con caducidad y cifrado AES-GCM.
+- Monitor: menú de alta y baja en WM_Registry por HTTPS, socket TLS con la central, AUTENTICAR y RECONECTAR con token y clave, y envío de la clave al Engine.
+- Engine: cifrado y descifrado de los mensajes de Kafka con la clave de su estación, orden CLIMA y aviso de mensajes no comprensibles.
+
+### 10/12: Cambios finales y revisión
+
+- Revisión del código de main y de mi PR antes de pasarlo a main.
+- Cambios pedidos por Yousra: aviso de WM_W a la central con POST /api/alertas si OpenWeather no responde, IP del equipo en la cabecera de los mensajes de Kafka del Engine y del operario para la auditoría, y mensaje del Monitor cuando no puede conectar con la central.
+- Apartado 11 del Readme con WM_W, el Monitor, el Engine y el despliegue mixto.
+
+### 12/12: Pruebas en Railway y memoria
+
+- Configuración del .env para conectar los equipos con los servicios de Railway y comprobación de los puertos de los proxies TCP.
+- Guion de pruebas de la Release 2 y comandos para cada captura.
+- Redacción de la memoria a partir de la de la Release 1 y de las capturas, y revisión de erratas.
