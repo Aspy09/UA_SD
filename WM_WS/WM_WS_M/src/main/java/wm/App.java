@@ -45,6 +45,7 @@ public class App {
     private static volatile boolean pedirAutenticar = false; // el menu pide autenticarse (otra vez) en la central
     private static volatile boolean esperarMenu = false;     // la central pide token y no hay: no reintentar hasta usar el menu
     private static boolean revocadaAvisada = false;
+    private static boolean rechazoEngineAvisado = false; // "Engine rechazado" se dice una vez, no en cada reintento del engine
 
     // ************************** CREDENCIALES **************************
 
@@ -373,9 +374,13 @@ public class App {
             // Si central aun no nos aceptó el engine tiene que esperar
             if (central == null) {
                 engine.enviarTrama("KO#NO_REGISTRADA");
-                System.out.println("Engine rechazado: la estacion aun no esta registrada en CENTRAL");
+                if (!rechazoEngineAvisado) {
+                    System.out.println("Engine rechazado: la estacion aun no esta registrada en CENTRAL (opcion 1 o 3 del menu; el Engine sigue reintentando)");
+                    rechazoEngineAvisado = true;
+                }
                 return;
             }
+            rechazoEngineAvisado = false;
             // tambien la region y la clave de cifrado (vacia si no hay)
             String claveEngine = clave;
             engine.enviarTrama("ID#" + idWS + "#" + ubicacion + "#" + region + "#" + (claveEngine == null ? "" : claveEngine));
@@ -546,7 +551,8 @@ public class App {
                     atenderEngine(socketEngine); // vuelve cuando perdemos al engine
                     enAveria = true;              // sin engine la estacion no funciona
                     mantenerCentral();
-                    System.out.println("Esperando al Engine en el puerto " + puertoEngine + "...");
+                    // tras un rechazo no se repite: el engine vuelve a intentarlo enseguida
+                    if (!rechazoEngineAvisado) System.out.println("Esperando al Engine en el puerto " + puertoEngine + "...");
                 } catch (SocketTimeoutException e) {
                     // en 1s no ha llegado ningun engine, entonces damos otra vuelta
                 }
