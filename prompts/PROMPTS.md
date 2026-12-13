@@ -38,6 +38,8 @@ La usé para planificar, entender los conceptos y el código, implementar, depur
 
 
 ### prompts del release 2 parte YOUSRA
+**Herramienta:** Claude Code.
+
 ### 28–30/11: Planificación y arquitectura
 
 - Análisis de los requisitos principales de la Release 2 y de los criterios establecidos en la guía de corrección.
@@ -74,3 +76,7 @@ La usé para planificar, entender los conceptos y el código, implementar, depur
 - Análisis del funcionamiento y las responsabilidades de los scripts operario.sh, estación.sh y central.
 - Configuración y comprobación de la comunicación entre equipos locales y servicios desplegados en Railway.
 - Preparación y ejecución de pruebas distribuidas desde dos equipos de la Universidad de Alicante.
+
+### 13/12: Revisión de seguridad
+
+- Revisión de la conexión TLS entre el Monitor y la central y mejora para que el Monitor compruebe también que el nombre del servidor coincide con el certificado (cambio en el módulo de Matías, acordado con él y probado en local y contra Railway).
