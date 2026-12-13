@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Scanner;
 
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 
 public class App {
@@ -98,6 +99,13 @@ public class App {
     // el handshake falla y no se manda nada
     private static Socket abrirSocket() throws IOException {
         Socket s = (ssl != null) ? ssl.getSocketFactory().createSocket() : new Socket();
+        if (s instanceof SSLSocket t) {
+            // ademas de fiarse del certificado, comprobar que es el de la direccion a la que conectamos
+            // (el nombre tiene que estar en el certificado: central, localhost, *.proxy.rlwy.net...)
+            SSLParameters p = t.getSSLParameters();
+            p.setEndpointIdentificationAlgorithm("HTTPS");
+            t.setSSLParameters(p);
+        }
         s.connect(new InetSocketAddress(ipCentral, puertoCentral), 3000); // max 3s para conectar
         s.setSoTimeout(5000); // max 5s esperando cada respuesta de central
         if (s instanceof SSLSocket t) t.startHandshake();
