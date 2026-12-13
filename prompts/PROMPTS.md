@@ -35,3 +35,42 @@ La usé para planificar, entender los conceptos y el código, implementar, depur
 | 18–26/10 | Generar el panel web y mejorar su diseño y funciones | La IA generó la página; probé los estados y las órdenes desde el navegador |
 | 19–26/10 | Desplegar la central y Kafka en Railway | Seguí los pasos, configuré el despliegue y lo probé en el aula |
 | 28–30/10 | Escalabilidad, resiliencia y cambios pedidos por el profesor | Decidí qué cambiar, lo probé y comprobé que funcionara |
+
+
+### prompts del release 2 parte YOUSRA
+### 28–30/11: Planificación y arquitectura
+
+- Análisis de los requisitos principales de la Release 2 y de los criterios establecidos en la guía de corrección.
+- Estudio de la arquitectura de comunicación entre la central, el Front y el módulo WM_W.
+- Comprensión de las responsabilidades y del funcionamiento del módulo WM_Registry.
+- Revisión e implementación de los mecanismos de registro y baja mediante HTTPS, incluyendo la gestión de tokens con caducidad y el almacenamiento seguro de sus hashes.
+- Desarrollo y revisión del endpoint de validación de tokens para su integración con la central.
+
+### 07/12: Seguridad y comunicación entre componentes
+
+- Estudio de los fundamentos de TLS, API REST y cifrado AES-GCM.
+- Análisis de los mecanismos de autenticación y protección de las comunicaciones entre estaciones y central.
+- Implementación y revisión del sistema de gestión de claves AES individuales y del cifrado de órdenes y datos de telemetría.
+- Revisión de los procedimientos de revocación de claves y registro de eventos de seguridad.
+- Desarrollo de la estructura del Front en Node.js y análisis de su comunicación con la API de la central.
+- Revisión de buenas prácticas para la protección de contraseñas y la gestión de variables de entorno.
+- Estudio de las observaciones realizadas por el profesor sobre persistencia de credenciales, separación de los procesos de registro y autenticación, reconexión de estaciones y auditoría.
+- Diseño e implementación de mejoras en el sistema de auditoría, incluyendo el almacenamiento estructurado de eventos, filtros de consulta y registro de direcciones IP.
+
+### 10/12: Validación y despliegue
+
+- Comprobación de los requisitos de la Release 2 según la guía de corrección.
+- Preparación y ejecución de casos de prueba relacionados con la modificación y revocación de claves.
+- Revisión del funcionamiento del endpoint POST /api/alertas y separación de API_Central como módulo independiente.
+- Corrección de errores y mejora de los mensajes de respuesta mostrados en el Front.
+- Configuración y despliegue de los servicios del proyecto en Railway.
+- Configuración del proxy TCP del Registry y adaptación de los certificados digitales mediante codificación Base64.
+- Revisión de la gestión de variables de entorno y secretos en el entorno de producción.
+- Repaso de los fundamentos del algoritmo RSA, el funcionamiento de las claves pública y privada y la relación entre la longitud de las claves y su seguridad.
+
+### 11/12: Entorno de pruebas
+
+- Revisión de la configuración del entorno de ejecución mediante Docker.
+- Análisis del funcionamiento y las responsabilidades de los scripts operario.sh, estación.sh y central.
+- Configuración y comprobación de la comunicación entre equipos locales y servicios desplegados en Railway.
+- Preparación y ejecución de pruebas distribuidas desde dos equipos de la Universidad de Alicante.
